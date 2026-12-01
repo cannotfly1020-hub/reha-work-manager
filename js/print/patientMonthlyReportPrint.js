@@ -228,8 +228,8 @@ function collectLocalPlanAndEarlySplit(patient, slots, daysInMonth) {
 
   const isInpatient = patient?.category === 'INPATIENT';
   const isAnalgesiaPatient = patient?.diseaseType === 'ANALGESIA';
-  // 画面集計・getEarlyBaseDate と同一: 入院日のみ
-  const earlyBase = patient?.admissionDate || '';
+  // 画面集計・getEarlyBaseDate と同一: 前医入院日 ＞ 当院入院日
+  const earlyBase = patient?.priorAdmissionDate || patient?.admissionDate || '';
 
   (Array.isArray(slots) ? slots : []).forEach((s) => {
     if (!s || !s.date) return;
@@ -354,7 +354,7 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const exitDate = patient.exitDate || patient.plannedDischargeDate || patient.discontinuedDate || patient.endDate || '';
   const admissionDate = patient.admissionDate || '';
   const onsetDate = patient.onsetDate || '';
-  const earlyStartDate = patient.admissionDate || '';
+  const earlyStartDate = patient.priorAdmissionDate || patient.admissionDate || '';
   const monthEnd = `${y}-${String(m).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
   const deadlines = calculatePatientDeadlines(patient, monthEnd);
 

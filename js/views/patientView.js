@@ -153,7 +153,10 @@ function getEarlyBonusCellHtml(patient, deadlines) {
     return '<span class="text-muted" style="color:#94a3b8; font-size:0.72rem;">- (外来対象外)</span>';
   }
 
-  const earlyStart = deadlines.earlyStartDateStr || patient.admissionDate || '';
+  const earlyStart = deadlines.earlyStartDateStr
+    || patient.priorAdmissionDate
+    || patient.admissionDate
+    || '';
   if (!earlyStart) {
     return '<span class="text-muted" style="color:#94a3b8; font-size:0.72rem;">入院日未設定</span>';
   }
@@ -418,7 +421,7 @@ function setupPatientModalListeners() {
       careInsuranceType: document.getElementById('patientFormCareType').value,
       planStatus: document.getElementById('patientFormPlanStatus')?.value || 'NOT_YET',
       admissionDate: document.getElementById('patientFormAdmissionDate').value,
-      // 早期加算は入院日基準のため専用起算日は保存しない（ストア側で入院日に揃える）
+      priorAdmissionDate: document.getElementById('patientFormPriorAdmissionDate')?.value || '',
       onsetDate: document.getElementById('patientFormOnsetDate').value,
       exitDate,
       force13Limit: document.getElementById('patientFormForce13').checked,
@@ -486,6 +489,10 @@ function openPatientModal(patientId) {
   }
 
   document.getElementById('patientFormAdmissionDate').value = p ? (p.admissionDate || '') : '';
+  const priorAdmissionInput = document.getElementById('patientFormPriorAdmissionDate');
+  if (priorAdmissionInput) {
+    priorAdmissionInput.value = p ? (p.priorAdmissionDate || '') : '';
+  }
   document.getElementById('patientFormOnsetDate').value = p ? (p.onsetDate || '') : '';
   const exitInput = document.getElementById('patientFormExitDate');
   if (exitInput) {

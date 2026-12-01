@@ -97,12 +97,12 @@ export function getDiseaseInitial(type) {
 
 /**
  * 早期加算の起算日（calculatePatientDeadlines.earlyStartStr と同一）
- * 入院日（admissionDate）のみ。専用起算日・発症日は用いない。
+ * 前医入院日（転院）＞ 当院入院日。発症日・earlyBonusStartDate は用いない。
  * @param {object} p 患者
  * @returns {string}
  */
 export function getEarlyBaseDate(p) {
-  return p?.admissionDate || '';
+  return p?.priorAdmissionDate || p?.admissionDate || '';
 }
 
 /**

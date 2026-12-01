@@ -5,6 +5,7 @@ import { REHA_RULES, TIME_SLOTS, ORTHOTICS_RULES } from '../config/rules.js';
 import { isFeatureEnabled } from '../config/facilityConfig.js';
 import { isAfternoonSlot } from '../core/timeSlotGenerator.js';
 import { evaluateEarlyBonusPhase, getDailyBasePoints } from '../core/deadlineCalc.js';
+import { getEarlyBaseDate } from './sheetUtils.js';
 import { getDailySchedule } from '../store/scheduleStore.js';
 import { getPatientById } from '../store/patientStore.js';
 import { getAllTherapists, THERAPIST_STATUS } from '../store/therapistStore.js';
@@ -229,8 +230,8 @@ export function generateDiaryWorkbook(aggregated, targetDay = null) {
 
           // 入院早期加算の算定
           if (isInput && p) {
-            // getEarlyBaseDate / calculatePatientDeadlines と同一（入院日のみ）
-            const baseEarlyDate = p.admissionDate || '';
+            // getEarlyBaseDate / calculatePatientDeadlines と同一（前医入院日 ＞ 当院入院日）
+            const baseEarlyDate = getEarlyBaseDate(p);
             if (baseEarlyDate) {
               const ph = evaluateEarlyBonusPhase(baseEarlyDate, dateStr, 'INPATIENT');
               if (ph.points > 0) {

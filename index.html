@@ -735,6 +735,11 @@
             <input type="date" id="patientFormAdmissionDate" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
           </div>
         </div>
+        <div>
+          <label for="patientFormPriorAdmissionDate" style="font-size:0.75rem; font-weight:700; display:block;">前医入院日（転院患者のみ）</label>
+          <input type="date" id="patientFormPriorAdmissionDate" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
+          <small style="display:block; margin-top:3px; font-size:0.7rem; color:#64748b;">※早期加算（1〜14日）は「前医入院日」が入力されていればそちらを優先し、未入力時は「当院入院日」から起算します。疾患別リハ上限日数の起算（発症/手術日）には影響しません。</small>
+        </div>
 
         <!-- 終了・退院日（Excel個別リハ「退」マーク・翌日以降グレーアウト連動） -->
         <div class="form-group" id="patientExitDateGroup">
@@ -743,7 +748,7 @@
           <small class="form-hint" style="color:#64748b; font-size:0.75rem; display:block; margin-top:3px;">※退院日またはリハビリ終了・中止日。設定するとExcelの該当日に「退」が印字され、翌日以降がグレーアウトされます。</small>
         </div>
 
-        <!-- ドロップ即配置の既定単位（早期加算は入院日基準のため専用起算日入力は廃止） -->
+        <!-- ドロップ即配置の既定単位 -->
         <div>
           <label for="patientFormDefaultUnits" style="font-size:0.75rem; font-weight:700; display:block;">ドロップ即配置の既定単位</label>
           <select id="patientFormDefaultUnits" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-weight:700;">
@@ -752,7 +757,6 @@
             <option value="3" selected>3単位 (60分) ※標準</option>
             <option value="4">4単位 (80分)</option>
           </select>
-          <small style="display:block; margin-top:3px; font-size:0.7rem; color:#64748b;">※早期加算の起算は「入院日」を使用します。</small>
         </div>
         <div style="display:flex; align-items:center;">
           <label style="display:flex; align-items:center; gap:6px; font-size:0.75rem; cursor:pointer;">

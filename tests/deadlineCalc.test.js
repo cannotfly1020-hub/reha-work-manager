@@ -435,3 +435,61 @@ describe('追加境界・退行防止', () => {
     assert.equal(d.remainingDays, 179);
   });
 });
+
+// ─── 転院患者: 早期加算は前医入院日優先／疾患別上限は onsetDate のまま ───
+describe('転院患者 priorAdmissionDate: 早期加算起算の優先', () => {
+  const prior = '2026-06-01';
+  const admission = '2026-06-10';
+  const onset = '2026-05-20';
+
+  test('priorAdmissionDate あり: 早期加算Ⅰ/Ⅱ/終了は前医入院日基準', () => {
+    const p = basePatient({
+      priorAdmissionDate: prior,
+      admissionDate: admission,
+      onsetDate: onset
+    });
+    // 前医起算 1日目
+    assert.equal(calculatePatientDeadlines(p, prior).earlyBonus.phase, 'PHASE_1');
+    assert.equal(calculatePatientDeadlines(p, prior).earlyBonus.points, 60);
+    assert.equal(calculatePatientDeadlines(p, prior).earlyStartDateStr, prior);
+    // 前医起算 3日目終端 / 4日目Ⅱ
+    assert.equal(calculatePatientDeadlines(p, addDays(prior, 2)).earlyBonus.phase, 'PHASE_1');
+    assert.equal(calculatePatientDeadlines(p, addDays(prior, 3)).earlyBonus.phase, 'PHASE_2');
+    assert.equal(calculatePatientDeadlines(p, addDays(prior, 3)).earlyBonus.points, 25);
+    // 前医起算 14日目終端 / 15日目終了
+    assert.equal(calculatePatientDeadlines(p, addDays(prior, 13)).earlyBonus.phase, 'PHASE_2');
+    assert.equal(calculatePatientDeadlines(p, addDays(prior, 14)).earlyBonus.phase, null);
+    assert.equal(calculatePatientDeadlines(p, addDays(prior, 14)).earlyBonus.points, 0);
+    // 当院入院日を起算にすると別結果になることを確認（優先が効いている）
+    assert.equal(calculatePatientDeadlines(p, admission).earlyBonus.phase, 'PHASE_2');
+  });
+
+  test('priorAdmissionDate 空: 従来通り admissionDate から早期加算判定', () => {
+    const p = basePatient({
+      priorAdmissionDate: '',
+      admissionDate: admission,
+      onsetDate: onset
+    });
+    assert.equal(calculatePatientDeadlines(p, admission).earlyStartDateStr, admission);
+    assert.equal(calculatePatientDeadlines(p, admission).earlyBonus.phase, 'PHASE_1');
+    assert.equal(calculatePatientDeadlines(p, addDays(admission, 3)).earlyBonus.phase, 'PHASE_2');
+    assert.equal(calculatePatientDeadlines(p, addDays(admission, 14)).earlyBonus.phase, null);
+  });
+
+  test('priorAdmissionDate があっても疾患別リハ満了は onsetDate || admissionDate のまま', () => {
+    const p = basePatient({
+      diseaseType: 'LOCOMOTIVE',
+      priorAdmissionDate: prior,
+      admissionDate: admission,
+      onsetDate: onset
+    });
+    const d = calculatePatientDeadlines(p, onset);
+    assert.equal(d.startDateStr, onset);
+    assert.equal(d.standardDays, 150);
+    assert.equal(d.limitDateStr, addDays(onset, 149));
+    assert.equal(d.earlyStartDateStr, prior);
+    // onset 基準の満了翌日は超過、prior には引きずられない
+    assert.equal(calculatePatientDeadlines(p, addDays(onset, 150)).isLimitExceeded, true);
+    assert.notEqual(d.limitDateStr, addDays(prior, 149));
+  });
+});

@@ -88,6 +88,7 @@ const DEFAULT_PATIENTS = [
     careInsuranceType: 'CARE',
     planStatus: 'PLAN_2_FOLLOW',
     admissionDate: '2026-09-01',
+    priorAdmissionDate: '',
     earlyBonusStartDate: '2026-09-01',
     onsetDate: '2026-08-28',
     defaultUnits: 3,
@@ -104,6 +105,7 @@ const DEFAULT_PATIENTS = [
     careInsuranceType: 'NONE',
     planStatus: 'NOT_YET',
     admissionDate: '2026-09-15',
+    priorAdmissionDate: '',
     earlyBonusStartDate: '2026-09-15',
     onsetDate: '2026-09-10',
     defaultUnits: 3,
@@ -120,6 +122,7 @@ const DEFAULT_PATIENTS = [
     careInsuranceType: 'SUPPORT',
     planStatus: 'PLAN_1_FOLLOW',
     admissionDate: '',
+    priorAdmissionDate: '',
     earlyBonusStartDate: '',
     onsetDate: '2026-06-01',
     defaultUnits: 3,
@@ -136,6 +139,7 @@ const DEFAULT_PATIENTS = [
     careInsuranceType: 'NONE',
     planStatus: 'NOT_YET',
     admissionDate: '',
+    priorAdmissionDate: '',
     earlyBonusStartDate: '',
     onsetDate: '2026-09-01',
     defaultUnits: 3,
@@ -152,6 +156,7 @@ const DEFAULT_PATIENTS = [
     careInsuranceType: 'NONE',
     planStatus: 'NOT_YET',
     admissionDate: '2026-09-20',
+    priorAdmissionDate: '',
     earlyBonusStartDate: '2026-09-20',
     onsetDate: '2026-09-15',
     defaultUnits: 3,
@@ -186,7 +191,9 @@ export function getAllPatients(includeDiscontinued = true) {
         ...p,
         status: p.status || PATIENT_STATUS.ACTIVE,
         defaultUnits,
-        exitDate
+        exitDate,
+        // 旧データ補完: 前医入院日未定義なら空文字（早期加算は未入力時 admissionDate）
+        priorAdmissionDate: normalizeDateString(p.priorAdmissionDate || '')
       };
     });
 
@@ -250,7 +257,9 @@ export function upsertPatient(rawData) {
     planStatus: ['NOT_YET', 'PLAN_1_FOLLOW', 'PLAN_2_FOLLOW'].includes(rawData.planStatus)
       ? rawData.planStatus : 'NOT_YET',
     admissionDate: normalizeDateString(rawData.admissionDate),
-    // 後方互換フィールド: 計算は admissionDate のみ。保存時は入院日に揃える
+    // 転院患者用: 早期加算起算は priorAdmissionDate || admissionDate
+    priorAdmissionDate: normalizeDateString(rawData.priorAdmissionDate || ''),
+    // 後方互換フィールド: 保存時は入院日に揃える（判定自体は priorAdmissionDate 優先）
     earlyBonusStartDate: normalizeDateString(rawData.admissionDate),
     onsetDate: normalizeDateString(rawData.onsetDate),
     exitDate,
