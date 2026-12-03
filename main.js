@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, Menu, shell, protocol, net, ipcMain } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
@@ -124,9 +124,29 @@ function createWindow() {
   });
 }
 
+/**
+ * 外部デスクトップアプリ（reha-home-visit）をカスタムURLスキームで起動する。
+ * 任意URLを開けないよう、スキームは reha-home-visit: かつホストが open のものだけ許可する。
+ */
+function setupHomeVisitIpc() {
+  ipcMain.handle('open-home-visit-app', async (event, url) => {
+    try {
+      const parsed = new URL(String(url || ''));
+      if (parsed.protocol !== 'reha-home-visit:' || parsed.hostname !== 'open') {
+        return { success: false, message: '許可されていないURLです。' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { success: true };
+    } catch (error) {
+      return { success: false, message: error?.message || 'reha-home-visit を起動できませんでした。' };
+    }
+  });
+}
+
 app.whenReady().then(() => {
   registerAppProtocol();
   setupBackupIpc();
+  setupHomeVisitIpc();
   createWindow();
 
   app.on('activate', () => {

@@ -8,6 +8,11 @@ import {
   getPatientById, upsertPatient, deletePatient, searchPatients,
   PATIENT_STATUS, evaluatePatientStatus, shouldOfferPlanStatusReset
 } from '../store/patientStore.js';
+import { getTherapistById } from '../store/therapistStore.js';
+import { aggregateFromAppSchedule } from '../store/scheduleStore.js';
+import {
+  buildHomeVisitPayload, buildHomeVisitUrl, pickMainTherapistId
+} from '../core/homeVisitLink.js';
 import { showToast } from '../ui/toast.js';
 import { printInpatientDeadlineA6 } from '../print/inpatientDeadlineA6Print.js';
 
@@ -261,7 +266,7 @@ export function renderPatientView() {
           <th style="padding:6px 6px; text-align:center;">早期加算</th>
           <th style="padding:6px 6px;">上限日(残日)</th>
           <th style="padding:6px 6px; text-align:center;">計画書フェーズ / 移行予定</th>
-          <th style="padding:6px 6px; text-align:center; width:54px;">操作</th>
+          <th style="padding:6px 6px; text-align:center; width:78px;">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -327,7 +332,10 @@ export function renderPatientView() {
         <td style="padding:6px 6px; font-size:0.75rem; white-space:nowrap;">${limitDisplay}</td>
         <td style="padding:6px 6px; text-align:center; vertical-align:middle;">${getPlanPhaseCellHtml(p, dl)}</td>
         <td style="padding:6px 6px; text-align:center;">
-          <button class="btn-edit-patient" data-id="${p.id}" style="padding:2px 6px; font-size:0.72rem; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer;">編集</button>
+          <div style="display:flex; flex-direction:column; gap:3px; align-items:stretch;">
+            <button class="btn-edit-patient" data-id="${p.id}" style="padding:2px 6px; font-size:0.72rem; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer;">編集</button>
+            <button class="btn-home-visit-report" data-id="${p.id}" title="家屋調査報告書を作成（reha-home-visit を起動）" style="padding:2px 6px; font-size:0.68rem; border:1px solid #99f6e4; background:#f0fdfa; color:#0f766e; border-radius:4px; cursor:pointer; white-space:nowrap;">🏠 家屋調査</button>
+          </div>
         </td>
       </tr>`;
   });
@@ -338,6 +346,70 @@ export function renderPatientView() {
   container.querySelectorAll('.btn-edit-patient').forEach((btn) => {
     btn.addEventListener('click', () => openPatientModal(btn.dataset.id));
   });
+  container.querySelectorAll('.btn-home-visit-report').forEach((btn) => {
+    btn.addEventListener('click', () => launchHomeVisitReport(btn.dataset.id));
+  });
+}
+
+/**
+ * 患者の担当セラピスト名を解決（台帳の担当ID → 当月・前月の最多実施セラピスト）。不明なら空文字。
+ * @param {object} patient
+ * @returns {string}
+ */
+function resolveHomeVisitTherapistName(patient) {
+  const masterId = String(
+    patient.mainTherapistId || patient.assignedTherapistId || patient.primaryTherapistId || patient.therapistId || ''
+  ).trim();
+  if (masterId && masterId !== 'NONE' && masterId !== 'ANALGESIA') {
+    const t = getTherapistById(masterId);
+    if (t?.name) return t.name;
+  }
+
+  try {
+    const now = new Date();
+    for (let back = 0; back < 2; back += 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - back, 1);
+      const agg = aggregateFromAppSchedule(d.getFullYear(), d.getMonth() + 1);
+      const tid = pickMainTherapistId(agg?.patientMap?.[patient.id]?.slots);
+      if (tid) return getTherapistById(tid)?.name || '';
+    }
+  } catch (error) {
+    console.error('resolveHomeVisitTherapistName error:', error);
+  }
+  return '';
+}
+
+/**
+ * 「家屋調査報告書を作成」: 患者情報を URL エンコードして reha-home-visit を起動する
+ * @param {string} patientId
+ */
+async function launchHomeVisitReport(patientId) {
+  const patient = patientId ? getPatientById(patientId) : null;
+  if (!patient) {
+    showToast('患者情報が見つかりません', 'error');
+    return;
+  }
+
+  const payload = buildHomeVisitPayload(patient, resolveHomeVisitTherapistName(patient));
+  const url = buildHomeVisitUrl(payload);
+
+  try {
+    const bridge = window.desktopApp || window.electronBackup;
+    if (bridge && typeof bridge.openHomeVisitApp === 'function') {
+      const res = await bridge.openHomeVisitApp(url);
+      if (!res?.success) {
+        showToast(res?.message || 'reha-home-visit を起動できませんでした。アプリがインストールされているか確認してください', 'error');
+        return;
+      }
+    } else {
+      // ブラウザ実行時のフォールバック（OSに登録済みのカスタムURLスキームへ遷移）
+      window.location.href = url;
+    }
+    showToast(`家屋調査報告書アプリを起動します（${patient.name}）`, 'success');
+  } catch (error) {
+    console.error('launchHomeVisitReport error:', error);
+    showToast('reha-home-visit を起動できませんでした', 'error');
+  }
 }
 
 function setupPatientModalListeners() {
@@ -349,6 +421,10 @@ function setupPatientModalListeners() {
   const exitDateInput = document.getElementById('patientFormExitDate');
 
   btnClose?.addEventListener('click', () => modal.classList.remove('active'));
+
+  document.getElementById('btnCreateHomeVisitReport')?.addEventListener('click', () => {
+    if (editingPatientId) launchHomeVisitReport(editingPatientId);
+  });
 
   btnDelete?.addEventListener('click', () => {
     if (!editingPatientId) return;
@@ -474,6 +550,8 @@ function openPatientModal(patientId) {
 
   titleEl.textContent = patientId ? `患者台帳編集 (${patientId})` : '新規患者登録';
   btnDelete.style.display = patientId ? 'block' : 'none';
+  const btnHomeVisit = document.getElementById('btnCreateHomeVisitReport');
+  if (btnHomeVisit) btnHomeVisit.style.display = patientId ? 'block' : 'none';
   idInput.readOnly = Boolean(patientId);
 
   const p = patientId ? getPatientById(patientId) : null;

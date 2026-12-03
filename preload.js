@@ -78,6 +78,15 @@ const backupBridge = {
    */
   openSharedFolder: () => {
     return ipcRenderer.invoke('open-shared-folder');
+  },
+
+  /**
+   * 家屋調査報告書アプリ（reha-home-visit）をカスタムURLスキームで起動する
+   * @param {string} url reha-home-visit://open?... 形式のURL
+   * @returns {Promise<{ success: boolean, message?: string }>}
+   */
+  openHomeVisitApp: (url) => {
+    return ipcRenderer.invoke('open-home-visit-app', url);
   }
 };
 
