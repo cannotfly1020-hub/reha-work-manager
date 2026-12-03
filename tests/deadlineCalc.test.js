@@ -524,6 +524,32 @@ describe('評価料 パターン1/2: 評価2は初回(240)→2回目以降(196)'
   });
 });
 
+// ─── 新起算日（疾患変更）での評価1初回へのリセット ───
+describe('新起算日: 台帳 NOT_YET・新起算日以降の履歴なし → PLAN_1_FIRST から再開', () => {
+  const newOnset = '2026-09-01';
+
+  test('過去に評価2まで算定していても、台帳 NOT_YET・新起算日以降の履歴なしなら PLAN_1_FIRST(300)', () => {
+    // 旧疾患で評価2まで算定済みだったが、新起算日以降の履歴フラグは false（履歴検索が起算日で絞られる前提）
+    const p = basePatient({ careInsuranceType: 'CARE', onsetDate: newOnset, planStatus: 'NOT_YET' });
+    const r = evaluateRecommendedPlan(p, addDays(newOnset, 5), false, false);
+    assert.equal(r.recommendedPlan, 'PLAN_1_FIRST');
+    assert.equal(r.points, 300);
+  });
+
+  test('新起算日以降に PLAN_1_FIRST 算定後は PLAN_1_FOLLOW(240)、1/3経過後は PLAN_2_FIRST(240)', () => {
+    const p = basePatient({ careInsuranceType: 'CARE', onsetDate: newOnset, planStatus: 'NOT_YET' });
+    // 新起算日以降に評価1初回を1回算定 → 台帳 PLAN_1_FOLLOW・履歴あり
+    const afterFirst = { ...p, planStatus: 'PLAN_1_FOLLOW' };
+    const follow = evaluateRecommendedPlan(afterFirst, addDays(newOnset, 20), true, false);
+    assert.equal(follow.recommendedPlan, 'PLAN_1_FOLLOW');
+    assert.equal(follow.points, 240);
+    // 運動器1/3=50日経過後
+    const plan2 = evaluateRecommendedPlan(afterFirst, addDays(newOnset, 50), true, false);
+    assert.equal(plan2.recommendedPlan, 'PLAN_2_FIRST');
+    assert.equal(plan2.points, 240);
+  });
+});
+
 // ─── 転院患者: 早期加算は前医入院日優先／疾患別上限は onsetDate のまま ───
 describe('転院患者 priorAdmissionDate: 早期加算起算の優先', () => {
   const prior = '2026-06-01';

@@ -505,21 +505,35 @@ export function findPatientMonthlyPlanDate(patientId, year, month, excludeDate =
   return null;
 }
 
+/**
+ * 計画書の算定履歴を数え始める日（現在の起算日）。
+ * onsetDate || admissionDate。空なら ''（＝全期間を対象）。
+ * @param {object|null} patient
+ * @returns {string} YYYY-MM-DD または ''
+ */
+export function resolvePlanHistoryBaseDate(patient) {
+  return normalizeDateString(patient?.onsetDate || patient?.admissionDate || '') || '';
+}
+
+/**
+ * 対象日より前、かつ現在の起算日以降に、計画書（評価1・2問わず）の算定実績があるか。
+ * 起算日より前（別疾患・旧起算日）の算定は無視する。起算日が空のときのみ全期間。
+ * ※台帳 planStatus は参照しない（実績のみ。台帳の継続状態は evaluateRecommendedPlan 側で扱う）
+ * @param {string} patientId
+ * @param {string} beforeDateStr YYYY-MM-DD（この日より前のスケジュールのみ走査）
+ * @returns {boolean}
+ */
 export function hasPatientPastPlan(patientId, beforeDateStr) {
   if (!patientId || !beforeDateStr) return false;
 
-  const patient = getPatientById(patientId);
-  if (patient) {
-    if (patient.planStatus === 'PLAN_1_FOLLOW' || patient.planStatus === 'PLAN_2_FOLLOW') {
-      return true;
-    }
-  }
+  const baseDate = resolvePlanHistoryBaseDate(getPatientById(patientId));
 
   try {
     const scheduleKeys = storageKeys(STORAGE_PREFIX);
     for (const key of scheduleKeys) {
       const datePart = key.replace(STORAGE_PREFIX, '');
       if (datePart >= beforeDateStr) continue;
+      if (baseDate && datePart < baseDate) continue;
 
       const raw = storageGet(key);
       if (!raw || !raw.includes(patientId)) continue;
@@ -539,19 +553,21 @@ export function hasPatientPastPlan(patientId, beforeDateStr) {
 }
 
 /**
- * 対象日より前に、評価2（PLAN_2_FIRST / PLAN_2_FOLLOW）の算定実績があるか
- * （台帳 planStatus は参照しない。evaluateRecommendedPlan 側で台帳 PLAN_2_FOLLOW を別途尊重）
+ * 対象日より前、かつ現在の起算日以降に、評価2（PLAN_2_FIRST / PLAN_2_FOLLOW）の算定実績があるか
+ * （起算日より前の算定は無視。台帳 planStatus は参照せず、evaluateRecommendedPlan 側で台帳 PLAN_2_FOLLOW を別途尊重）
  * @param {string} patientId
  * @param {string} beforeDateStr YYYY-MM-DD（この日より前のスケジュールのみ走査）
  * @returns {boolean}
  */
 export function hasPatientPlan2History(patientId, beforeDateStr) {
   if (!patientId || !beforeDateStr) return false;
+  const baseDate = resolvePlanHistoryBaseDate(getPatientById(patientId));
   try {
     const scheduleKeys = storageKeys(STORAGE_PREFIX);
     for (const key of scheduleKeys) {
       const datePart = key.replace(STORAGE_PREFIX, '');
       if (datePart >= beforeDateStr) continue;
+      if (baseDate && datePart < baseDate) continue;
 
       const raw = storageGet(key);
       if (!raw || !raw.includes(patientId) || !raw.includes('PLAN_2')) continue;

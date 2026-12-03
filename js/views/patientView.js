@@ -6,7 +6,7 @@ import { sanitizeHtml, normalizeToKatakana } from '../core/dataNormalizer.js';
 import { calculatePatientDeadlines } from '../core/deadlineCalc.js';
 import {
   getPatientById, upsertPatient, deletePatient, searchPatients,
-  PATIENT_STATUS, evaluatePatientStatus
+  PATIENT_STATUS, evaluatePatientStatus, shouldOfferPlanStatusReset
 } from '../store/patientStore.js';
 import { showToast } from '../ui/toast.js';
 import { printInpatientDeadlineA6 } from '../print/inpatientDeadlineA6Print.js';
@@ -428,6 +428,17 @@ function setupPatientModalListeners() {
       defaultUnits: document.getElementById('patientFormDefaultUnits')?.value || 3,
       notes: document.getElementById('patientFormNotes').value
     };
+
+    // 既存患者で起算日・疾患区分が変わった場合: 総合実施計画書の算定状態を未算定（評価1初回）へリセットするか確認
+    if (shouldOfferPlanStatusReset(editingPatientId ? getPatientById(editingPatientId) : null, rawData)) {
+      const doReset = window.confirm(
+        '起算日（または疾患区分）が変更されました。\n'
+        + '新しい疾患・起算日として、総合実施計画書の算定状態を「未算定（評価1・初回 300点対象）」にリセットしますか？\n\n'
+        + '・OK：未算定（初回300点）にリセットする\n'
+        + '・キャンセル：現在の算定フェーズを維持する（入力ミス修正時など）'
+      );
+      if (doReset) rawData.planStatus = 'NOT_YET';
+    }
 
     const res = upsertPatient(rawData);
     if (!res.success) {

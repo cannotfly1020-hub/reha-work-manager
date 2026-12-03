@@ -15,7 +15,10 @@ import {
 import { buildDailyUnitsByRole, getTherapistRole } from '../core/therapistRoleUtil.js';
 import { getPatientById } from '../store/patientStore.js';
 import { getAllTherapists, getTherapistById } from '../store/therapistStore.js';
-import { aggregateFromAppSchedule, getDailySchedule } from '../store/scheduleStore.js';
+import {
+  aggregateFromAppSchedule, getDailySchedule,
+  hasPatientPastPlan, hasPatientPlan2History, resolvePlanHistoryBaseDate
+} from '../store/scheduleStore.js';
 import { loadMonthOnDemand } from '../store/archiveManager.js';
 import { showToast } from '../ui/toast.js';
 import { formatOperatorLabel } from '../store/operatorStore.js';
@@ -362,9 +365,18 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const planStatusLabel = resolvePlanStatusLabel(patient);
 
   // 当月末時点の推奨評価料（台帳分類＋推奨区分）
-  const hasPastPlan = planCount > 0 || patient.planStatus === 'PLAN_1_FOLLOW' || patient.planStatus === 'PLAN_2_FOLLOW';
-  // 当月スロットに評価2算定があれば評価2算定済みとして推奨（台帳 PLAN_2_FOLLOW は evaluate 側で尊重）
-  const hasPlan2History = slots.some((s) => !s?.isAnalgesia && String(s?.billingPlan || '').includes('PLAN_2'));
+  // 算定履歴は slotModal と同じく「現在の起算日以降」のみ（別疾患・旧起算日の算定は無視）。
+  // 台帳 planStatus（FOLLOW 系）は evaluateRecommendedPlan 側で別途尊重される。
+  const historyBase = resolvePlanHistoryBaseDate(patient);
+  const monthPlanSlots = slots.filter((s) => (
+    !s?.isAnalgesia && s?.billingPlan && (!historyBase || String(s.date || '') >= historyBase)
+  ));
+  const nextMonthFirst = m >= 12
+    ? `${y + 1}-01-01`
+    : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  const hasPastPlan = monthPlanSlots.length > 0 || hasPatientPastPlan(patient.id, nextMonthFirst);
+  const hasPlan2History = monthPlanSlots.some((s) => String(s.billingPlan).includes('PLAN_2'))
+    || hasPatientPlan2History(patient.id, nextMonthFirst);
   const recommendedPlan = evaluateRecommendedPlan(patient, monthEnd, hasPastPlan, hasPlan2History);
   const planEvalDisplay = isAnalgesia
     ? '対象外（消炎鎮痛）'

@@ -311,11 +311,34 @@ export function upsertPatient(rawData) {
 }
 
 /**
+ * 起算日・疾患区分の変更に伴う planStatus リセット確認を出すか判定（純粋関数）
+ * - 既存患者（prev あり）で、変更前の planStatus が NOT_YET 以外
+ * - 起算日が（空でない値へ）変更された、または疾患区分が変更された（疾患名テキストのみの修正は対象外）
+ * - 今回フォームで planStatus を NOT_YET に手動変更していない
+ * - 変更後が消炎鎮痛（計画書算定対象外）の場合は対象外
+ * @param {object|null} prev 変更前の患者
+ * @param {object} next 保存しようとする rawData（planStatus / onsetDate / diseaseType）
+ * @returns {boolean}
+ */
+export function shouldOfferPlanStatusReset(prev, next) {
+  if (!prev || !next) return false;
+  if (String(prev.planStatus || 'NOT_YET') === 'NOT_YET') return false;
+  if (String(next.planStatus || 'NOT_YET') === 'NOT_YET') return false;
+  if (next.diseaseType === 'ANALGESIA') return false;
+
+  const newOnset = normalizeDateString(next.onsetDate || '');
+  const prevOnset = normalizeDateString(prev.onsetDate || '');
+  const onsetChanged = newOnset !== '' && prevOnset !== newOnset;
+  const diseaseTypeChanged = String(prev.diseaseType || '') !== String(next.diseaseType || '');
+  return onsetChanged || diseaseTypeChanged;
+}
+
+/**
  * 時間割等からの計画書算定実績確定に伴い、患者の計画書ステータスを更新する
  *
  * マッピング（台帳の有効値は NOT_YET / PLAN_1_FOLLOW / PLAN_2_FOLLOW）:
- * - PLAN_1_FIRST 算定 → PLAN_1_FOLLOW（ただし既に PLAN_2_FOLLOW ならダウングレード禁止）
- * - PLAN_1_FOLLOW 算定 → PLAN_1_FOLLOW（同上）
+ * - PLAN_1_FIRST 算定 → PLAN_1_FOLLOW（新起算日での初回算定とみなし、PLAN_2_FOLLOW からでも更新）
+ * - PLAN_1_FOLLOW 算定 → PLAN_1_FOLLOW（既に PLAN_2_FOLLOW ならダウングレード禁止）
  * - PLAN_2_FIRST / PLAN_2_FOLLOW 算定 → PLAN_2_FOLLOW 固定
  *
  * @param {string} patientId
@@ -333,8 +356,12 @@ export function updatePatientPlanStatus(patientId, planType) {
   if (billed === 'PLAN_2_FIRST' || billed === 'PLAN_2_FOLLOW' || billed.includes('PLAN_2')) {
     // 計画2を一度でも算定したら今後は継続固定
     newStatus = 'PLAN_2_FOLLOW';
-  } else if (billed === 'PLAN_1_FIRST' || billed === 'PLAN_1_FOLLOW' || billed.includes('PLAN_1')) {
-    // 計画2継続中からの勝手なダウングレードを防ぐ
+  } else if (billed === 'PLAN_1_FIRST') {
+    // 評価1・初回を明示算定 ＝ 新しい疾患・起算日での初回算定とみなし、
+    // 台帳が PLAN_2_FOLLOW でも PLAN_1_FOLLOW（次回から評価1・2回目以降）へ更新する
+    newStatus = 'PLAN_1_FOLLOW';
+  } else if (billed === 'PLAN_1_FOLLOW' || billed.includes('PLAN_1')) {
+    // 通常算定: 計画2継続中からの勝手なダウングレードを防ぐ
     if (current !== 'PLAN_2_FOLLOW') {
       newStatus = 'PLAN_1_FOLLOW';
     }
