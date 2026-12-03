@@ -363,7 +363,9 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
 
   // 当月末時点の推奨評価料（台帳分類＋推奨区分）
   const hasPastPlan = planCount > 0 || patient.planStatus === 'PLAN_1_FOLLOW' || patient.planStatus === 'PLAN_2_FOLLOW';
-  const recommendedPlan = evaluateRecommendedPlan(patient, monthEnd, hasPastPlan);
+  // 当月スロットに評価2算定があれば評価2算定済みとして推奨（台帳 PLAN_2_FOLLOW は evaluate 側で尊重）
+  const hasPlan2History = slots.some((s) => !s?.isAnalgesia && String(s?.billingPlan || '').includes('PLAN_2'));
+  const recommendedPlan = evaluateRecommendedPlan(patient, monthEnd, hasPastPlan, hasPlan2History);
   const planEvalDisplay = isAnalgesia
     ? '対象外（消炎鎮痛）'
     : `${planStatusLabel} ／ 推奨: ${recommendedPlan.label || '—'} ／ 算定日: ${planDatesSummary}`;

@@ -121,7 +121,7 @@ function getPlanPhaseCellHtml(patient, deadlines) {
     badgeHtml = '<span style="color:#7c3aed; font-weight:800; background:#f5f3ff; border:1px solid #ddd6fe; padding:2px 5px; border-radius:3px; font-size:0.72rem;">計2継続(196点)</span>';
   } else if (reachedPlan2) {
     // 台帳が未算定/計画1のままでも、期日到達で計画2へ動的反映（要支援・医療のみは対象外）
-    badgeHtml = '<span style="color:#7c3aed; font-weight:800; background:#f5f3ff; border:1px solid #ddd6fe; padding:2px 5px; border-radius:3px; font-size:0.72rem;">計2移行(196点)</span>';
+    badgeHtml = '<span style="color:#b45309; font-weight:800; background:#fffbeb; border:1px solid #fcd34d; padding:2px 5px; border-radius:3px; font-size:0.72rem;" title="評価2の初回算定（240点）のタイミングです">計2移行(初回240点)</span>';
   } else if (patient.planStatus === 'PLAN_1_FOLLOW') {
     badgeHtml = '<span style="color:#0369a1; font-weight:700; background:#e0f2fe; padding:2px 5px; border-radius:3px; font-size:0.72rem;">計1継続(240点)</span>';
   }
@@ -477,15 +477,9 @@ function openPatientModal(patientId) {
 
   const planSelect = document.getElementById('patientFormPlanStatus');
   if (planSelect) {
-    let planValue = p ? (p.planStatus || 'NOT_YET') : 'NOT_YET';
-    // 要介護かつ評価2切替日到達済み → セレクトを計画書2へ自動連動（要支援は除外）
-    if (p && p.careInsuranceType === 'CARE') {
-      const dl = calculatePatientDeadlines(p, new Date());
-      if (dl.isPlan2Required) {
-        planValue = 'PLAN_2_FOLLOW';
-      }
-    }
-    planSelect.value = planValue;
+    // 保存済み planStatus をそのまま表示（移行日到達による PLAN_2_FOLLOW への自動上書きはしない）。
+    // PLAN_2_FOLLOW へ進むのは時間割で評価2を保存したとき、またはここで明示選択したときのみ。
+    planSelect.value = p ? (p.planStatus || 'NOT_YET') : 'NOT_YET';
   }
 
   document.getElementById('patientFormAdmissionDate').value = p ? (p.admissionDate || '') : '';

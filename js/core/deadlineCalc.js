@@ -350,18 +350,20 @@ export function getDailyBasePoints(patient, sessionDateStr) {
  *
  * ライフサイクル:
  * - 要介護（CARE）かつ基準日 >= plan2TransitionDateStr
- *   → 算定歴なし: PLAN_2_FIRST / あり: PLAN_2_FOLLOW
+ *   → 評価2未算定（hasPlan2History=false・台帳 PLAN_2_FOLLOW でない）: PLAN_2_FIRST
+ *     （評価1初回→評価1継→評価2初回 / 評価1初回→評価2初回 のどちらでも評価2は初回から）
+ *   → 評価2算定済み（hasPlan2History=true）: PLAN_2_FOLLOW
  * - 要支援（SUPPORT）・医療保険のみ（NONE）、または要介護でも3分の1経過日前
  *   → 算定歴なし: PLAN_1_FIRST / あり: PLAN_1_FOLLOW（評価料2対象外）
  * - 台帳で PLAN_2_FOLLOW 明示固定 → 期日前でも PLAN_2_FOLLOW を最優先
- * - 台帳が NOT_YET / PLAN_1_FOLLOW でも（要介護かつ）期日到来なら計画2へ自動推奨・昇格
  *
  * @param {Object} patient 患者マスター情報
  * @param {string} targetDateStr 算定対象日 (YYYY-MM-DD)
- * @param {boolean} hasPastPlan 過去（対象日より前）に算定実績があるか
+ * @param {boolean} hasPastPlan 過去（対象日より前）に計画書の算定実績があるか（評価1・2問わず）
+ * @param {boolean} [hasPlan2History=false] 過去に PLAN_2_FIRST / PLAN_2_FOLLOW の算定実績があるか
  * @returns {{ recommendedPlan: string, label: string, points: number, reason: string }}
  */
-export function evaluateRecommendedPlan(patient, targetDateStr, hasPastPlan = false) {
+export function evaluateRecommendedPlan(patient, targetDateStr, hasPastPlan = false, hasPlan2History = false) {
   if (!patient || patient.diseaseType === 'ANALGESIA') {
     return { recommendedPlan: '', label: 'なし (算定しない)', points: 0, reason: '物療または患者未選択' };
   }
@@ -397,23 +399,25 @@ export function evaluateRecommendedPlan(patient, targetDateStr, hasPastPlan = fa
     || planStatus === 'PLAN_1_FOLLOW'
     || planStatus === 'PLAN_2_FOLLOW';
 
-  // B: 要介護かつ計画2期日到来（台帳が未算定/計画1でも自動昇格推奨）
+  // B: 要介護かつ計画2期日到来
+  //   評価2の算定実績あり（hasPlan2History）→ PLAN_2_FOLLOW（※台帳 PLAN_2_FOLLOW は上の A で処理済み）
+  //   評価2が未算定 → 評価1の算定歴（PLAN_1_FOLLOW 台帳含む）に関わらず PLAN_2_FIRST
   if (isPlan2) {
-    if (hadPast || planStatus === 'PLAN_1_FOLLOW') {
+    if (hasPlan2History) {
       return {
         recommendedPlan: 'PLAN_2_FOLLOW',
         label: '総合実施計画書2 (2回目以降: 196点)',
         points: REHA_RULES.PLAN_POINTS.PLAN_2_FOLLOW,
-        reason: planStatus === 'PLAN_1_FOLLOW'
-          ? '3分の1経過日到達 → 計画1継続から計画2継続へ自動昇格'
-          : '要介護認定 ＋ 3分の1経過日到達 (2回目以降)'
+        reason: '要介護認定 ＋ 3分の1経過日到達 ＋ 評価2算定済み (2回目以降)'
       };
     }
     return {
       recommendedPlan: 'PLAN_2_FIRST',
       label: '総合実施計画書2 (初回: 240点)',
       points: REHA_RULES.PLAN_POINTS.PLAN_2_FIRST,
-      reason: '要介護認定 ＋ 3分の1経過日到達 (初回)'
+      reason: hadPast
+        ? '3分の1経過日到達 → 評価1から評価2へ移行 (評価2は初回算定)'
+        : '要介護認定 ＋ 3分の1経過日到達 (初回)'
     };
   }
 

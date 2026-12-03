@@ -539,6 +539,40 @@ export function hasPatientPastPlan(patientId, beforeDateStr) {
 }
 
 /**
+ * 対象日より前に、評価2（PLAN_2_FIRST / PLAN_2_FOLLOW）の算定実績があるか
+ * （台帳 planStatus は参照しない。evaluateRecommendedPlan 側で台帳 PLAN_2_FOLLOW を別途尊重）
+ * @param {string} patientId
+ * @param {string} beforeDateStr YYYY-MM-DD（この日より前のスケジュールのみ走査）
+ * @returns {boolean}
+ */
+export function hasPatientPlan2History(patientId, beforeDateStr) {
+  if (!patientId || !beforeDateStr) return false;
+  try {
+    const scheduleKeys = storageKeys(STORAGE_PREFIX);
+    for (const key of scheduleKeys) {
+      const datePart = key.replace(STORAGE_PREFIX, '');
+      if (datePart >= beforeDateStr) continue;
+
+      const raw = storageGet(key);
+      if (!raw || !raw.includes(patientId) || !raw.includes('PLAN_2')) continue;
+
+      const sched = JSON.parse(raw);
+      for (const tId of listTherapistIdsFromSchedule(sched)) {
+        const slots = sched[tId] || {};
+        for (const item of Object.values(slots)) {
+          if (item?.patientId === patientId && String(item?.billingPlan || '').includes('PLAN_2')) {
+            return true;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.error('hasPatientPlan2History error:', e);
+  }
+  return false;
+}
+
+/**
  * 月間集計（疾患別リハビリと消炎鎮痛処置の月途中複数回往復・完全自動分離集計対応）
  */
 export function aggregateFromAppSchedule(year, month) {

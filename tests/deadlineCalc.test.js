@@ -231,9 +231,16 @@ describe('evaluateRecommendedPlan: 要介護 CARE 計画2昇格', () => {
     assert.equal(r.points, 240);
   });
 
-  test('1/3到達後・算定歴あり → PLAN_2_FOLLOW', () => {
+  test('1/3到達後・評価1の算定歴のみ（評価2未算定）→ PLAN_2_FIRST', () => {
     const p = basePatient({ careInsuranceType: 'CARE', onsetDate: onset, planStatus: 'NOT_YET' });
-    const r = evaluateRecommendedPlan(p, addDays(onset, 50), true);
+    const r = evaluateRecommendedPlan(p, addDays(onset, 50), true, false);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FIRST');
+    assert.equal(r.points, 240);
+  });
+
+  test('1/3到達後・評価2算定歴あり → PLAN_2_FOLLOW', () => {
+    const p = basePatient({ careInsuranceType: 'CARE', onsetDate: onset, planStatus: 'NOT_YET' });
+    const r = evaluateRecommendedPlan(p, addDays(onset, 50), true, true);
     assert.equal(r.recommendedPlan, 'PLAN_2_FOLLOW');
     assert.equal(r.points, 196);
   });
@@ -266,7 +273,7 @@ describe('evaluateRecommendedPlan: 要介護 CARE 計画2昇格', () => {
     );
   });
 
-  test('廃用: +40日到達で PLAN_2_FOLLOW（歴あり）', () => {
+  test('廃用: +40日到達で PLAN_2_FIRST（評価1継続中・評価2未算定）', () => {
     const p = basePatient({
       diseaseType: 'DISUSE',
       careInsuranceType: 'CARE',
@@ -279,7 +286,7 @@ describe('evaluateRecommendedPlan: 要介護 CARE 計画2昇格', () => {
     );
     assert.equal(
       evaluateRecommendedPlan(p, addDays(onset, 40), false).recommendedPlan,
-      'PLAN_2_FOLLOW'
+      'PLAN_2_FIRST'
     );
   });
 });
@@ -389,15 +396,15 @@ describe('追加境界・退行防止', () => {
     assert.equal(calculatePatientDeadlines(p, addDays(onset, 50)).isPlan2Required, false);
   });
 
-  test('CARE + 台帳 PLAN_1_FOLLOW + 1/3到達 → PLAN_2_FOLLOW 自動昇格', () => {
+  test('CARE + 台帳 PLAN_1_FOLLOW + 1/3到達 → まず PLAN_2_FIRST（評価2初回240点）', () => {
     const p = basePatient({
       careInsuranceType: 'CARE',
       onsetDate: onset,
       planStatus: 'PLAN_1_FOLLOW'
     });
     const r = evaluateRecommendedPlan(p, addDays(onset, 50), false);
-    assert.equal(r.recommendedPlan, 'PLAN_2_FOLLOW');
-    assert.equal(r.points, 196);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FIRST');
+    assert.equal(r.points, 240);
   });
 
   test('運動器: 満了日ちょうどは isLimitExceeded false、翌日 true（再確認）', () => {
@@ -433,6 +440,87 @@ describe('追加境界・退行防止', () => {
     const d = calculatePatientDeadlines(p, onset);
     assert.equal(d.isLimitExceeded, false);
     assert.equal(d.remainingDays, 179);
+  });
+});
+
+// ─── 評価1→評価2 移行パターン（評価2は必ず「初回」から） ───
+describe('評価料 パターン1/2: 評価2は初回(240)→2回目以降(196)', () => {
+  const onset = '2026-04-01';
+  const beforeTransition = addDays(onset, 10);
+  const afterTransition = addDays(onset, 50); // 運動器: 1/3=50日
+
+  /** updatePatientPlanStatus の台帳遷移（ダウングレードなし）と同等のテスト用ミラー */
+  function nextPlanStatus(current, billed) {
+    if (String(billed).includes('PLAN_2')) return 'PLAN_2_FOLLOW';
+    if (String(billed).includes('PLAN_1')) return current === 'PLAN_2_FOLLOW' ? current : 'PLAN_1_FOLLOW';
+    return current;
+  }
+
+  test('パターン1: 評価1初回 → 評価1(2回目) → 評価2初回 → 評価2(2回目以降)', () => {
+    let p = basePatient({ careInsuranceType: 'CARE', onsetDate: onset, planStatus: 'NOT_YET' });
+
+    // 評価1初回
+    let r = evaluateRecommendedPlan(p, beforeTransition, false, false);
+    assert.equal(r.recommendedPlan, 'PLAN_1_FIRST');
+    p = { ...p, planStatus: nextPlanStatus(p.planStatus, r.recommendedPlan) };
+    assert.equal(p.planStatus, 'PLAN_1_FOLLOW');
+
+    // 評価1 2回目（移行日前）
+    r = evaluateRecommendedPlan(p, addDays(onset, 30), true, false);
+    assert.equal(r.recommendedPlan, 'PLAN_1_FOLLOW');
+    p = { ...p, planStatus: nextPlanStatus(p.planStatus, r.recommendedPlan) };
+
+    // 移行日到達後: まず評価2初回
+    r = evaluateRecommendedPlan(p, afterTransition, true, false);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FIRST');
+    assert.equal(r.points, 240);
+    p = { ...p, planStatus: nextPlanStatus(p.planStatus, r.recommendedPlan) };
+    assert.equal(p.planStatus, 'PLAN_2_FOLLOW');
+
+    // 評価2初回の算定後 → 評価2(2回目以降)
+    r = evaluateRecommendedPlan(p, addDays(afterTransition, 30), true, true);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FOLLOW');
+    assert.equal(r.points, 196);
+  });
+
+  test('パターン2: 評価1初回（2回目なし）→ 評価2初回 → 評価2(2回目以降)', () => {
+    let p = basePatient({ careInsuranceType: 'CARE', onsetDate: onset, planStatus: 'NOT_YET' });
+
+    let r = evaluateRecommendedPlan(p, beforeTransition, false, false);
+    assert.equal(r.recommendedPlan, 'PLAN_1_FIRST');
+    p = { ...p, planStatus: nextPlanStatus(p.planStatus, r.recommendedPlan) };
+    assert.equal(p.planStatus, 'PLAN_1_FOLLOW');
+
+    // 評価1の2回目を算定せず移行日到達 → 評価2初回
+    r = evaluateRecommendedPlan(p, afterTransition, true, false);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FIRST');
+    assert.equal(r.points, 240);
+    p = { ...p, planStatus: nextPlanStatus(p.planStatus, r.recommendedPlan) };
+
+    r = evaluateRecommendedPlan(p, addDays(afterTransition, 30), true, true);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FOLLOW');
+    assert.equal(r.points, 196);
+  });
+
+  test('評価2算定履歴があれば台帳が PLAN_1_FOLLOW でも PLAN_2_FOLLOW', () => {
+    const p = basePatient({ careInsuranceType: 'CARE', onsetDate: onset, planStatus: 'PLAN_1_FOLLOW' });
+    const r = evaluateRecommendedPlan(p, afterTransition, true, true);
+    assert.equal(r.recommendedPlan, 'PLAN_2_FOLLOW');
+  });
+
+  test('要支援 SUPPORT: 1/3経過後も評価2へ移行せず PLAN_1_FOLLOW のまま', () => {
+    const p = basePatient({ careInsuranceType: 'SUPPORT', onsetDate: onset, planStatus: 'PLAN_1_FOLLOW' });
+    const r = evaluateRecommendedPlan(p, afterTransition, true, false);
+    assert.equal(r.recommendedPlan, 'PLAN_1_FOLLOW');
+    assert.equal(r.points, 240);
+    assert.equal(calculatePatientDeadlines(p, afterTransition).isPlan2Required, false);
+    // 評価2履歴フラグが誤って立っていても要支援は評価2を推奨しない
+    assert.equal(evaluateRecommendedPlan(p, afterTransition, true, true).recommendedPlan, 'PLAN_1_FOLLOW');
+  });
+
+  test('医療のみ NONE: 1/3経過後も PLAN_1_FOLLOW のまま', () => {
+    const p = basePatient({ careInsuranceType: 'NONE', onsetDate: onset, planStatus: 'PLAN_1_FOLLOW' });
+    assert.equal(evaluateRecommendedPlan(p, afterTransition, true, false).recommendedPlan, 'PLAN_1_FOLLOW');
   });
 });
 

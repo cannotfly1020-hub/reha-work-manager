@@ -9,7 +9,7 @@ import { getAllTherapists, getActiveTherapists } from '../../store/therapistStor
 import { getPatientById, searchPatients, updatePatientPlanStatus } from '../../store/patientStore.js';
 import {
   getDailySchedule, setScheduleSlot, clearScheduleSlot,
-  findPatientMonthlyPlanDate, hasPatientPastPlan, isNonPatientBlock, slotRangeOverlaps,
+  findPatientMonthlyPlanDate, hasPatientPastPlan, hasPatientPlan2History, isNonPatientBlock, slotRangeOverlaps,
   getPatientMonthDailyRehaUnitsMap
 } from '../../store/scheduleStore.js';
 import { evaluateRecommendedPlan, getSuggestedPlacementUnits } from '../../core/deadlineCalc.js';
@@ -123,7 +123,8 @@ export function setupSlotModalListeners(onUpdate) {
         const patient = getPatientById(pId);
         if (patient) {
           const hasPastPlan = hasPatientPastPlan(pId, currentDateStr);
-          const recommendation = evaluateRecommendedPlan(patient, currentDateStr, hasPastPlan);
+          const hasPlan2History = hasPatientPlan2History(pId, currentDateStr);
+          const recommendation = evaluateRecommendedPlan(patient, currentDateStr, hasPastPlan, hasPlan2History);
           planSelect.value = recommendation.recommendedPlan || 'PLAN_1_FIRST';
         } else {
           planSelect.value = 'PLAN_1_FIRST';
@@ -699,7 +700,8 @@ function updateModalPatientPlanRecommendation(pId) {
     if (planCheck) planCheck.disabled = false;
     const hasPastPlan = hasPatientPastPlan(pId, currentDateStr);
     // 台帳ベタ書きではなく evaluateRecommendedPlan（期日＋初回/継続）経由
-    const recommendation = evaluateRecommendedPlan(patient, currentDateStr, hasPastPlan);
+    const hasPlan2History = hasPatientPlan2History(pId, currentDateStr);
+    const recommendation = evaluateRecommendedPlan(patient, currentDateStr, hasPastPlan, hasPlan2History);
 
     if (planCheck && planCheck.checked) {
       if (planSelect) {
