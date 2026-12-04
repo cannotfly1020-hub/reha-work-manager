@@ -128,6 +128,9 @@ function createWindow() {
  * 外部デスクトップアプリ（reha-home-visit）をカスタムURLスキームで起動する。
  * 任意URLを開けないよう、スキームは reha-home-visit: かつホストが open のものだけ許可する。
  */
+const HOME_VISIT_NOT_LAUNCHED_MESSAGE =
+  '家屋調査報告書アプリを起動できませんでした。アプリがインストールされているか確認してください';
+
 function setupHomeVisitIpc() {
   ipcMain.handle('open-home-visit-app', async (event, url) => {
     try {
@@ -135,10 +138,24 @@ function setupHomeVisitIpc() {
       if (parsed.protocol !== 'reha-home-visit:' || parsed.hostname !== 'open') {
         return { success: false, message: '許可されていないURLです。' };
       }
+
+      // 未インストール判定: OS にこのスキームのハンドラが登録されていなければ起動せず通知する
+      // （Windows で未登録スキームを開くと無反応・OSダイアログのみになるのを防ぐ）
+      let handlerName = '';
+      try {
+        handlerName = app.getApplicationNameForProtocol('reha-home-visit://open');
+      } catch (_) {
+        handlerName = '';
+      }
+      if (!handlerName) {
+        return { success: false, message: HOME_VISIT_NOT_LAUNCHED_MESSAGE };
+      }
+
       await shell.openExternal(parsed.toString());
       return { success: true };
     } catch (error) {
-      return { success: false, message: error?.message || 'reha-home-visit を起動できませんでした。' };
+      console.error('open-home-visit-app error:', error);
+      return { success: false, message: HOME_VISIT_NOT_LAUNCHED_MESSAGE };
     }
   });
 }

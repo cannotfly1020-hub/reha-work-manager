@@ -16,6 +16,9 @@ import {
 import { showToast } from '../ui/toast.js';
 import { printInpatientDeadlineA6 } from '../print/inpatientDeadlineA6Print.js';
 
+const HOME_VISIT_NOT_LAUNCHED_MESSAGE =
+  '家屋調査報告書アプリを起動できませんでした。アプリがインストールされているか確認してください';
+
 let editingPatientId = null;
 let patientSortKey = 'ID_ASC';
 
@@ -398,7 +401,7 @@ async function launchHomeVisitReport(patientId) {
     if (bridge && typeof bridge.openHomeVisitApp === 'function') {
       const res = await bridge.openHomeVisitApp(url);
       if (!res?.success) {
-        showToast(res?.message || 'reha-home-visit を起動できませんでした。アプリがインストールされているか確認してください', 'error');
+        showToast(res?.message || HOME_VISIT_NOT_LAUNCHED_MESSAGE, 'error');
         return;
       }
     } else {
@@ -408,7 +411,7 @@ async function launchHomeVisitReport(patientId) {
     showToast(`家屋調査報告書アプリを起動します（${patient.name}）`, 'success');
   } catch (error) {
     console.error('launchHomeVisitReport error:', error);
-    showToast('reha-home-visit を起動できませんでした', 'error');
+    showToast(HOME_VISIT_NOT_LAUNCHED_MESSAGE, 'error');
   }
 }
 
