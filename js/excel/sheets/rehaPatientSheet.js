@@ -51,17 +51,18 @@ const STYLE_CARE_SPLIT = {
  * @returns {{ label: string, styleBase: object|null }}
  */
 function resolveCareColumnDisplay(careType, hasRegularRate, hasMaintRate) {
-  if (careType !== 'CARE' && careType !== 'SUPPORT') {
+  if (careType !== 'CARE' && careType !== 'SUPPORT' && careType !== 'APPLYING') {
     return { label: '-', styleBase: null };
   }
   const isSupport = careType === 'SUPPORT';
+  const isApplying = careType === 'APPLYING';
   if (hasMaintRate && hasRegularRate) {
-    return { label: isSupport ? '支日割' : '介日割', styleBase: STYLE_CARE_SPLIT };
+    return { label: isSupport ? '支日割' : (isApplying ? '申日割' : '介日割'), styleBase: STYLE_CARE_SPLIT };
   }
   if (hasMaintRate) {
-    return { label: isSupport ? '支維持' : '介維持', styleBase: STYLE_CARE_MAINT };
+    return { label: isSupport ? '支維持' : (isApplying ? '申維持' : '介維持'), styleBase: STYLE_CARE_MAINT };
   }
-  return { label: isSupport ? '支援' : '介護', styleBase: null };
+  return { label: isSupport ? '支援' : (isApplying ? '申請中' : '介護'), styleBase: null };
 }
 
 /**

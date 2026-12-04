@@ -317,6 +317,7 @@ export function renderPatientView() {
     let careDisplay = '<span style="color:#94a3b8;">なし</span>';
     if (p.careInsuranceType === 'CARE') careDisplay = '<span style="color:#7c3aed; font-weight:700;">要介護</span>';
     else if (p.careInsuranceType === 'SUPPORT') careDisplay = '<span style="color:#059669; font-weight:700;">要支援</span>';
+    else if (p.careInsuranceType === 'APPLYING') careDisplay = '<span style="color:#d97706; font-weight:700;">申請中</span>';
 
     const rowStyle = isDiscontinued ? 'opacity:0.68; background:#f8fafc;' : '';
 

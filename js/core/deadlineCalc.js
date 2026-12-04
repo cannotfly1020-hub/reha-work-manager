@@ -270,6 +270,18 @@ export function calculatePatientDeadlines(patient, baseDate = new Date()) {
 }
 
 /**
+ * 介護保険あり（要支援・要介護・介護保険申請中）か。
+ * 算定期限翌日以降の維持期減算・月13単位制限の対象判定に共通で使う。
+ * ※評価料2への移行（plan2）は要介護（CARE）のみで、本関数とは別扱い。
+ * @param {Object|null|undefined} patient
+ * @returns {boolean}
+ */
+export function isCareInsuredPatient(patient) {
+  const t = patient?.careInsuranceType;
+  return t === 'CARE' || t === 'SUPPORT' || t === 'APPLYING';
+}
+
+/**
  * 特定の実施日におけるリハビリ1単位あたりの算定点数を厳密取得する。
  * 満了日当日（第N日）までは正規点数、翌日（第N+1日）から維持期判定へ切り替える。
  * 医療保険のみ（NONE）は超過後も所定点数のまま。要介護・要支援のみ maintPoints を適用する。
@@ -279,7 +291,7 @@ export function calculatePatientDeadlines(patient, baseDate = new Date()) {
  */
 export function getDailyBasePoints(patient, sessionDateStr) {
   const disease = REHA_RULES.LIMIT_DAYS[patient?.diseaseType] || REHA_RULES.LIMIT_DAYS.ANALGESIA;
-  const isCareInsured = patient?.careInsuranceType === 'CARE' || patient?.careInsuranceType === 'SUPPORT';
+  const isCareInsured = isCareInsuredPatient(patient);
 
   if (!patient || patient.diseaseType === 'ANALGESIA' || disease.days >= 9000) {
     return {
@@ -469,7 +481,13 @@ export function checkMonth13UnitsViolation(patient, year, month, dailyUnitsMap =
     };
   }
 
-  const onsetStr = normalizeDateString(patient?.onsetDate);
+  // 強制指定（force13Limit）以外は、介護保険あり（要支援・要介護・申請中）のみ対象。医療のみ（NONE）は対象外。
+  if (!isCareInsuredPatient(patient)) {
+    return { isOver13: false, applicableUnits: 0, reason: 'NOT_APPLICABLE' };
+  }
+
+  // 起算日は calculatePatientDeadlines と同一（onsetDate || admissionDate）
+  const onsetStr = normalizeDateString(patient?.onsetDate || patient?.admissionDate || '');
   if (!patient || patient.diseaseType === 'ANALGESIA' || !onsetStr) {
     return { isOver13: false, applicableUnits: 0, reason: 'NOT_APPLICABLE' };
   }
@@ -516,6 +534,111 @@ export function checkMonth13UnitsViolation(patient, year, month, dailyUnitsMap =
 }
 
 /**
+ * 当月内の「通常算定（満了日まで）」と「維持期減算（満了日の翌日以降）」の単位内訳を日割り集計する。
+ * 医事課向け帳票用。対象は疾患別リハ（ANALGESIA 以外）かつ介護保険あり（CARE / SUPPORT / APPLYING）。
+ *
+ * 境界: 満了日当日まで通常、満了日の翌日（limitDateStr + 1日）から減算対象。
+ * - 'MID_MONTH'    : 満了日が当月内（月末より前）。翌日以降が当月内に1日以上ある
+ * - 'BEFORE_MONTH' : 満了日が前月以前。当月全日が減算期間（減算単位が1以上のときのみ applicable）
+ *
+ * @param {Object} patient
+ * @param {number} year
+ * @param {number} month 1〜12
+ * @param {Object|number[]} dailyUnitsMap 日別個別リハ単位（PT+OT+ST）。キーは日（1〜31）
+ * @returns {{
+ *   applicable: boolean,
+ *   reason: 'MID_MONTH'|'BEFORE_MONTH'|'NOT_APPLICABLE',
+ *   limitDateStr: string,
+ *   reducedFromDay: number,
+ *   normalUnits: number,
+ *   reducedUnits: number,
+ *   maintPoints: number,
+ *   careType: string
+ * }}
+ */
+export function calculateMaintenanceSplit(patient, year, month, dailyUnitsMap = {}) {
+  const none = {
+    applicable: false,
+    reason: 'NOT_APPLICABLE',
+    limitDateStr: '',
+    reducedFromDay: 0,
+    normalUnits: 0,
+    reducedUnits: 0,
+    maintPoints: 0,
+    careType: String(patient?.careInsuranceType || 'NONE')
+  };
+  if (!patient || patient.diseaseType === 'ANALGESIA' || !isCareInsuredPatient(patient)) return none;
+
+  const disease = REHA_RULES.LIMIT_DAYS[patient.diseaseType];
+  if (!disease || disease.days >= 9000) return none;
+
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return none;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const monthStart = `${y}-${String(m).padStart(2, '0')}-01`;
+  const monthEnd = `${y}-${String(m).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+
+  const limitDateStr = calculatePatientDeadlines(patient, monthEnd).limitDateStr;
+  if (!limitDateStr) return none;
+  // 満了日が月末以降 → 当月内に減算対象日なし
+  if (limitDateStr >= monthEnd) return { ...none, limitDateStr };
+
+  const dayUnits = (d) => Number(dailyUnitsMap?.[d]) || 0;
+  let reducedFromDay;
+  let reason;
+  if (limitDateStr < monthStart) {
+    reducedFromDay = 1;
+    reason = 'BEFORE_MONTH';
+  } else {
+    reducedFromDay = Number(limitDateStr.slice(8, 10)) + 1;
+    reason = 'MID_MONTH';
+  }
+
+  let normalUnits = 0;
+  let reducedUnits = 0;
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    if (d < reducedFromDay) normalUnits += dayUnits(d);
+    else reducedUnits += dayUnits(d);
+  }
+
+  // 前月以前に満了済みは「減算単位がある」場合のみ表示対象
+  const applicable = reason === 'MID_MONTH' || reducedUnits > 0;
+  return {
+    applicable,
+    reason: applicable ? reason : 'NOT_APPLICABLE',
+    limitDateStr,
+    reducedFromDay: applicable ? reducedFromDay : 0,
+    normalUnits,
+    reducedUnits,
+    maintPoints: Number(disease.maintPoints) || 0,
+    careType: String(patient.careInsuranceType)
+  };
+}
+
+/**
+ * 維持期減算バナーの文言を生成する（印刷帳票用・純粋関数）。
+ * @param {ReturnType<typeof calculateMaintenanceSplit>} split
+ * @param {number} month 1〜12（当月）
+ * @returns {string} 対象外は ''
+ */
+export function formatMaintenanceBannerText(split, month) {
+  if (!split || !split.applicable) return '';
+  const shortLabel = split.careType === 'SUPPORT'
+    ? '要支援'
+    : (split.careType === 'APPLYING'
+      ? (REHA_RULES.CARE_INSURANCE?.APPLYING?.shortLabel || '申請中')
+      : '要介護');
+  const head = `⚠️ 維持期減算対象（${shortLabel}・${split.maintPoints}点）`;
+  const lm = Number(split.limitDateStr.slice(5, 7));
+  const ld = Number(split.limitDateStr.slice(8, 10));
+  if (split.reason === 'BEFORE_MONTH') {
+    return `${head}：${lm}/${ld}満了済 → 当月全 ${split.reducedUnits}単位が減算対象`;
+  }
+  return `${head}：${lm}/${ld}満了 → ${month}/${split.reducedFromDay}〜 減算対象 ${split.reducedUnits}単位（${lm}/${ld}まで通常 ${split.normalUnits}単位）`;
+}
+
+/**
  * 患者の既定配置単位（未設定時は 3）を 1〜4 に正規化する
  * @param {Object|null|undefined} patient
  * @returns {number}
@@ -535,6 +658,8 @@ export function getPatientDefaultUnits(patient) {
 export function isMonth13LimitActiveOnDate(patient, sessionDateStr) {
   if (!patient || patient.diseaseType === 'ANALGESIA') return false;
   if (patient.force13Limit === true || patient.force13UnitsLimit === true) return true;
+  // 医療のみ（NONE）は期限超過後も13単位制限の対象外
+  if (!isCareInsuredPatient(patient)) return false;
   const dl = calculatePatientDeadlines(patient, sessionDateStr);
   return Boolean(dl.isLimitExceeded);
 }

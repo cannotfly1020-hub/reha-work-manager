@@ -274,7 +274,9 @@ function resolveDiseaseKey(patient) {
 }
 
 function isCareInsured(patient) {
-  return patient?.careInsuranceType === 'CARE' || patient?.careInsuranceType === 'SUPPORT';
+  return patient?.careInsuranceType === 'CARE'
+    || patient?.careInsuranceType === 'SUPPORT'
+    || patient?.careInsuranceType === 'APPLYING';
 }
 
 function getMonthBounds(year, month) {
@@ -528,14 +530,15 @@ function buildPeriodRowView(analysis, mode, year, month, daysInMonth, role = 'PT
     careLabel = md ? `${md}〜維持` : '維持';
     careStyleBase = STYLE_CARE_SPLIT;
   } else if (mode === 'FULL_REDUCED') {
-    if (careType === 'CARE' || careType === 'SUPPORT') {
-      const prefix = careType === 'SUPPORT' ? '支維持' : '介維持';
+    if (careType === 'CARE' || careType === 'SUPPORT' || careType === 'APPLYING') {
+      const prefix = careType === 'SUPPORT' ? '支維持' : (careType === 'APPLYING' ? '申維持' : '介維持');
       careLabel = maintUnitsInPeriod > 0 ? `${prefix} ${maintUnitsInPeriod}` : prefix;
       careStyleBase = STYLE_CARE_MAINT;
     }
   } else if (mode === 'FULL_NORMAL') {
     if (careType === 'CARE') careLabel = '介護';
     else if (careType === 'SUPPORT') careLabel = '支援';
+    else if (careType === 'APPLYING') careLabel = '申請中';
     else careLabel = '-';
   }
 

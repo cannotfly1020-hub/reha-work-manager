@@ -252,7 +252,7 @@ export function upsertPatient(rawData) {
     status: rawData.status === PATIENT_STATUS.DISCONTINUED ? PATIENT_STATUS.DISCONTINUED : PATIENT_STATUS.ACTIVE,
     diseaseType: ['LOCOMOTIVE', 'CEREBROVASCULAR', 'DISUSE', 'ANALGESIA'].includes(rawData.diseaseType)
       ? rawData.diseaseType : 'LOCOMOTIVE',
-    careInsuranceType: ['NONE', 'SUPPORT', 'CARE'].includes(rawData.careInsuranceType)
+    careInsuranceType: ['NONE', 'SUPPORT', 'CARE', 'APPLYING'].includes(rawData.careInsuranceType)
       ? rawData.careInsuranceType : 'NONE',
     planStatus: ['NOT_YET', 'PLAN_1_FOLLOW', 'PLAN_2_FOLLOW'].includes(rawData.planStatus)
       ? rawData.planStatus : 'NOT_YET',

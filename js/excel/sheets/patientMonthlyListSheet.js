@@ -216,6 +216,7 @@ function buildDiseaseSectionTitle(diseaseKey) {
 function careTypeLabel(patient) {
   if (patient?.careInsuranceType === 'CARE') return '要介護';
   if (patient?.careInsuranceType === 'SUPPORT') return '要支援';
+  if (patient?.careInsuranceType === 'APPLYING') return '申請中';
   return '医療のみ';
 }
 
@@ -224,7 +225,9 @@ function careTypeLabel(patient) {
  * @returns {boolean}
  */
 function isCareInsuredPatient(patient) {
-  return patient?.careInsuranceType === 'CARE' || patient?.careInsuranceType === 'SUPPORT';
+  return patient?.careInsuranceType === 'CARE'
+    || patient?.careInsuranceType === 'SUPPORT'
+    || patient?.careInsuranceType === 'APPLYING';
 }
 
 /**

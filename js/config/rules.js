@@ -111,7 +111,9 @@ export const REHA_RULES = {
   CARE_INSURANCE: {
     NONE: { code: 'NONE', label: 'なし(医療のみ)' },
     SUPPORT: { code: 'SUPPORT', label: '要支援' },
-    CARE: { code: 'CARE', label: '要介護' }
+    CARE: { code: 'CARE', label: '要介護' },
+    // 介護保険 申請中（認定結果待ち）: 算定期限後の維持期減算・13単位は要支援/要介護と同様に扱う
+    APPLYING: { code: 'APPLYING', label: '介護保険 申請中', shortLabel: '申請中' }
   },
 
   // 患者区分

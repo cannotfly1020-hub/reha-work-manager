@@ -38,6 +38,7 @@ export function formatCareLabel(patient) {
   const type = String(patient?.careInsuranceType || 'NONE').toUpperCase();
   if (type === 'CARE') return REHA_RULES.CARE_INSURANCE?.CARE?.label || '要介護';
   if (type === 'SUPPORT') return REHA_RULES.CARE_INSURANCE?.SUPPORT?.label || '要支援';
+  if (type === 'APPLYING') return REHA_RULES.CARE_INSURANCE?.APPLYING?.label || '介護保険 申請中';
   return 'なし';
 }
 

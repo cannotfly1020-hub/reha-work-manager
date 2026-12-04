@@ -9,6 +9,8 @@ import { isFeatureEnabled } from '../config/facilityConfig.js';
 import {
   calculatePatientDeadlines,
   checkMonth13UnitsViolation,
+  calculateMaintenanceSplit,
+  formatMaintenanceBannerText,
   evaluateRecommendedPlan,
   evaluateEarlyBonusPhase
 } from '../core/deadlineCalc.js';
@@ -130,6 +132,9 @@ function resolveCareInsuranceDisplay(patient) {
   }
   if (type === 'SUPPORT') {
     return REHA_RULES.CARE_INSURANCE?.SUPPORT?.label || '要支援';
+  }
+  if (type === 'APPLYING') {
+    return REHA_RULES.CARE_INSURANCE?.APPLYING?.label || '介護保険 申請中';
   }
 
   const insuranceType = String(patient?.insuranceType || '');
@@ -412,6 +417,9 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const dailyMap = {};
   for (let d = 1; d <= daysInMonth; d += 1) dailyMap[d] = dailyReha[d] || 0;
   const violation = checkMonth13UnitsViolation(patient, y, m, dailyMap);
+  // 維持期減算（算定期限翌日以降）の日別内訳。対象外なら applicable=false（帳票は従来どおり）
+  const maintSplit = calculateMaintenanceSplit(patient, y, m, dailyMap);
+  const maintReducedFromDay = maintSplit.applicable ? maintSplit.reducedFromDay : 0;
 
   // 曜日ヘッダー
   const dowLabels = ['日', '月', '火', '水', '木', '金', '土'];
@@ -480,10 +488,12 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
     const afterExit = exitMonthMatch && exitDay > 0 && d > exitDay;
     const onExit = exitMonthMatch && exitDay > 0 && d === exitDay;
     const cellCls = afterExit ? 'after-exit' : (onExit ? 'on-exit' : '');
-    ptCells += `<td class="${cellCls}">${ptU > 0 ? `<strong class="pt">${ptU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    otCells += `<td class="${cellCls}">${otU > 0 ? `<strong class="ot">${otU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    stCells += `<td class="${cellCls}">${stU > 0 ? `<strong class="st">${stU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    totalCells += `<td class="${cellCls}">${totU > 0 ? `<strong>${totU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    // 維持期減算対象日（満了翌日以降）: PT/OT/ST/総計のみ薄橙。退院後・退院日の既存色が優先
+    const maintCls = (!cellCls && maintReducedFromDay > 0 && d >= maintReducedFromDay) ? 'maint' : '';
+    ptCells += `<td class="${cellCls || maintCls}">${ptU > 0 ? `<strong class="pt">${ptU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    otCells += `<td class="${cellCls || maintCls}">${otU > 0 ? `<strong class="ot">${otU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    stCells += `<td class="${cellCls || maintCls}">${stU > 0 ? `<strong class="st">${stU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    totalCells += `<td class="${cellCls || maintCls}">${totU > 0 ? `<strong>${totU}</strong>` : '<span class="dash">-</span>'}</td>`;
     early1Cells += `<td class="${cellCls}">${e1 > 0 ? `<strong class="early1">${e1}</strong>` : '<span class="dash">-</span>'}</td>`;
     early2Cells += `<td class="${cellCls}">${e2 > 0 ? `<strong class="early2">${e2}</strong>` : '<span class="dash">-</span>'}</td>`;
     analgesiaCells += `<td class="${cellCls}">${au > 0 ? '<strong class="analg">●</strong>' : '<span class="dash">-</span>'}</td>`;
@@ -519,7 +529,8 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
       return String(a?.date || '').localeCompare(String(b?.date || ''))
         || String(a?.slotId || '').localeCompare(String(b?.slotId || ''));
     });
-  const maxDetailRows = (showStRow || hasDialysis) ? 6 : 8;
+  // 維持期減算バナー（+1行）・凡例の分だけ明細を1行減らし、A4横1枚（下段が切れない）を維持する
+  const maxDetailRows = ((showStRow || hasDialysis) ? 6 : 8) - (maintReducedFromDay > 0 ? 1 : 0);
   const shownSlots = detailSlots.slice(0, maxDetailRows);
   const omitted = Math.max(0, detailSlots.length - shownSlots.length);
 
@@ -592,6 +603,14 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
 
   const over13Note = violation.isOver13
     ? `⚠️ 月13単位制限超過（対象${violation.applicableUnits}単位）`
+    : '';
+
+  const maintBannerText = formatMaintenanceBannerText(maintSplit, m);
+  const warnBannerHtml = (maintBannerText || over13Note)
+    ? `<div class="warn-banners">${maintBannerText ? `<div class="warn-banner maint-banner">${sanitizeHtml(maintBannerText)}</div>` : ''}${over13Note ? `<div class="warn-banner">${sanitizeHtml(over13Note)}</div>` : ''}</div>`
+    : '';
+  const maintLegendHtml = maintReducedFromDay > 0
+    ? '<span class="maint-legend">※薄橙背景＝算定期限超過後の維持期減算対象日</span>'
     : '';
 
   const printedAt = new Date();
@@ -834,6 +853,22 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
       font-size: 7.5pt;
       color: #334155;
     }
+    .matrix td.maint {
+      background: #fef3c7;
+      color: #92400e;
+      font-weight: 700;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .matrix td.maint .pt, .matrix td.maint .ot, .matrix td.maint .st, .matrix td.maint strong { color: #92400e; }
+    .matrix td.maint .dash { color: #d6a85a; }
+    .maint-legend {
+      margin-left: 8px;
+      font-size: 6.5pt;
+      font-weight: 600;
+      color: #92400e;
+      white-space: nowrap;
+    }
     .matrix td.on-exit { background: #ffedd5 !important; }
     .matrix td.after-exit { background: #f1f5f9 !important; color: #94a3b8; }
     .matrix .dash { color: #cbd5e1; font-weight: 400; }
@@ -932,6 +967,20 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
       flex-shrink: 0;
       flex-shrink: 0;
     }
+    .warn-banners {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .warn-banners .warn-banner { padding: 2px 6px; line-height: 1.25; }
+    .warn-banner.maint-banner {
+      background: #fef3c7;
+      border-color: #f59e0b;
+      color: #92400e;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     .warn-banner {
       background: #fef2f2;
       border: 1px solid #fecaca;
@@ -1006,7 +1055,7 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
       </div>
     </div>
 
-    ${over13Note ? `<div class="warn-banner">${sanitizeHtml(over13Note)}</div>` : ''}
+    ${warnBannerHtml}
 
     <div class="kpi-row">
       <div class="kpi${violation.isOver13 ? ' warn' : ''}">
@@ -1035,7 +1084,7 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
       ${dialysisKpiHtml}
     </div>
 
-    <div class="section-title">日別実施単位マトリクス（PT / OT 分離・1〜${daysInMonth}日）</div>
+    <div class="section-title">日別実施単位マトリクス（PT / OT 分離・1〜${daysInMonth}日）${maintLegendHtml}</div>
     <table class="matrix">
       <thead>
         <tr>

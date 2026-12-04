@@ -84,6 +84,7 @@ function formatCareAbbrev(patient) {
   const type = String(patient?.careInsuranceType || 'NONE').toUpperCase();
   if (type === 'SUPPORT') return '支';
   if (type === 'CARE') return '介';
+  if (type === 'APPLYING') return '申';
   return '－';
 }
 

@@ -265,6 +265,9 @@ function resolveCareInsuranceDisplay(patient) {
   if (type === 'SUPPORT') {
     return REHA_RULES.CARE_INSURANCE?.SUPPORT?.label || '要支援';
   }
+  if (type === 'APPLYING') {
+    return REHA_RULES.CARE_INSURANCE?.APPLYING?.label || '介護保険 申請中';
+  }
 
   const insuranceType = String(patient?.insuranceType || '');
   if (insuranceType.includes('介護') && !insuranceType.includes('なし')) {
