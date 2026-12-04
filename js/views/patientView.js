@@ -11,7 +11,7 @@ import {
 import { getTherapistById } from '../store/therapistStore.js';
 import { aggregateFromAppSchedule } from '../store/scheduleStore.js';
 import {
-  buildHomeVisitPayload, buildHomeVisitUrl, pickMainTherapistId
+  buildHomeVisitPayload, buildHomeVisitUrl, pickMainTherapistId, formatHomeVisitPdfDate
 } from '../core/homeVisitLink.js';
 import { showToast } from '../ui/toast.js';
 import { printInpatientDeadlineA6 } from '../print/inpatientDeadlineA6Print.js';
@@ -415,6 +415,79 @@ async function launchHomeVisitReport(patientId) {
   }
 }
 
+/** 現在表示中の家屋調査PDFの実パス（find-pdf の結果。クリック時に open-pdf へ渡す） */
+let currentHomeVisitPdfPath = '';
+
+/** PDFボタンを「PDF未作成」のグレー表示（無効）へ戻し、作成ボタンの文言も初期化 */
+function resetHomeVisitPdfButton() {
+  currentHomeVisitPdfPath = '';
+  const pdfBtn = document.getElementById('btnOpenHomeVisitPdf');
+  const createBtn = document.getElementById('btnCreateHomeVisitReport');
+  if (createBtn) createBtn.textContent = '🏠 家屋調査報告書を作成';
+  if (!pdfBtn) return;
+  pdfBtn.disabled = true;
+  pdfBtn.textContent = '📄 PDF未作成';
+  pdfBtn.title = '家屋調査報告書PDFが未作成です';
+  pdfBtn.style.background = '#f1f5f9';
+  pdfBtn.style.borderColor = '#cbd5e1';
+  pdfBtn.style.color = '#94a3b8';
+  pdfBtn.style.cursor = 'not-allowed';
+}
+
+/**
+ * 共有フォルダ（ドキュメント/RehaHomeVisitReports）の家屋調査PDFの有無を確認してボタンへ反映
+ * ブラウザ環境（desktopApp なし）や取得失敗時は「PDF未作成」のまま（エラーにしない）
+ * @param {object} patient
+ */
+async function refreshHomeVisitPdfButton(patient) {
+  const bridge = window.desktopApp || window.electronBackup;
+  if (!bridge || typeof bridge.findHomeVisitPdf !== 'function') return;
+
+  let res = { exists: false };
+  try {
+    res = await bridge.findHomeVisitPdf({ patientId: patient.id, patientName: patient.name });
+  } catch (_) {
+    res = { exists: false };
+  }
+
+  // 非同期の間に別患者へ切り替わった・モーダルが閉じた場合は反映しない
+  if (editingPatientId !== patient.id) return;
+  if (!res?.exists || !res.filePath) return;
+
+  currentHomeVisitPdfPath = res.filePath;
+  const dateLabel = formatHomeVisitPdfDate(res.updatedAt);
+  const createBtn = document.getElementById('btnCreateHomeVisitReport');
+  const pdfBtn = document.getElementById('btnOpenHomeVisitPdf');
+  if (createBtn) createBtn.textContent = '🏠 家屋調査報告書を作成（編集）';
+  if (pdfBtn) {
+    pdfBtn.disabled = false;
+    pdfBtn.textContent = `📄 家屋調査PDFを開く${dateLabel ? `（最終更新: ${dateLabel}）` : ''}`;
+    pdfBtn.title = res.fileName || '家屋調査報告書PDFを開く';
+    pdfBtn.style.background = '#eff6ff';
+    pdfBtn.style.borderColor = '#93c5fd';
+    pdfBtn.style.color = '#1d4ed8';
+    pdfBtn.style.cursor = 'pointer';
+  }
+}
+
+async function openHomeVisitPdf() {
+  if (!currentHomeVisitPdfPath) return;
+  const bridge = window.desktopApp || window.electronBackup;
+  if (!bridge || typeof bridge.openHomeVisitPdf !== 'function') {
+    showToast('PDFを開く機能はデスクトップ版でのみ利用できます', 'warn');
+    return;
+  }
+  try {
+    const res = await bridge.openHomeVisitPdf(currentHomeVisitPdfPath);
+    if (!res?.success) {
+      showToast(res?.message || 'PDFを開けませんでした', 'error');
+    }
+  } catch (error) {
+    console.error('openHomeVisitPdf error:', error);
+    showToast('PDFを開けませんでした', 'error');
+  }
+}
+
 function setupPatientModalListeners() {
   const modal = document.getElementById('modalPatientEdit');
   const btnClose = document.getElementById('btnClosePatientModal');
@@ -428,6 +501,7 @@ function setupPatientModalListeners() {
   document.getElementById('btnCreateHomeVisitReport')?.addEventListener('click', () => {
     if (editingPatientId) launchHomeVisitReport(editingPatientId);
   });
+  document.getElementById('btnOpenHomeVisitPdf')?.addEventListener('click', openHomeVisitPdf);
 
   btnDelete?.addEventListener('click', () => {
     if (!editingPatientId) return;
@@ -553,11 +627,14 @@ function openPatientModal(patientId) {
 
   titleEl.textContent = patientId ? `患者台帳編集 (${patientId})` : '新規患者登録';
   btnDelete.style.display = patientId ? 'block' : 'none';
-  const btnHomeVisit = document.getElementById('btnCreateHomeVisitReport');
-  if (btnHomeVisit) btnHomeVisit.style.display = patientId ? 'block' : 'none';
+  const homeVisitRow = document.getElementById('homeVisitButtonsRow');
+  if (homeVisitRow) homeVisitRow.style.display = patientId ? 'flex' : 'none';
   idInput.readOnly = Boolean(patientId);
 
   const p = patientId ? getPatientById(patientId) : null;
+  // 既存患者のみ: 家屋調査報告書PDFの有無を確認してボタン状態を更新（新規は非表示）
+  resetHomeVisitPdfButton();
+  if (p) refreshHomeVisitPdfButton(p);
   idInput.value = p ? p.id : '';
   document.getElementById('patientFormName').value = p ? p.name : '';
   document.getElementById('patientFormKana').value = p ? (p.nameKana || '') : '';

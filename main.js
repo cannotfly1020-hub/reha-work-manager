@@ -26,6 +26,7 @@ if (!gotTheLock) {
 let mainWindow = null;
 
 const { getBackupDirectoryPath, setupBackupIpc } = require('./main/backupIpc');
+const { getReportsDir, findHomeVisitPdf, isAllowedPdfPath } = require('./main/homeVisitPdf');
 
 function isInsideAppDirectory(filePath) {
   const root = path.resolve(__dirname);
@@ -160,10 +161,47 @@ function setupHomeVisitIpc() {
   });
 }
 
+/**
+ * 家屋調査報告書PDF（<Documents>/RehaHomeVisitReports）の有無確認・表示。
+ * PDF本体は localStorage に保存せず、OS標準ビューアで共有フォルダのファイルを直接開く。
+ */
+function setupHomeVisitPdfIpc() {
+  ipcMain.handle('home-visit:find-pdf', async (event, query) => {
+    try {
+      const reportsDir = getReportsDir(app.getPath('documents'));
+      return findHomeVisitPdf(reportsDir, {
+        patientId: query?.patientId,
+        patientName: query?.patientName
+      });
+    } catch (error) {
+      console.error('home-visit:find-pdf error:', error);
+      return { exists: false };
+    }
+  });
+
+  ipcMain.handle('home-visit:open-pdf', async (event, filePath) => {
+    try {
+      const reportsDir = getReportsDir(app.getPath('documents'));
+      if (!isAllowedPdfPath(reportsDir, filePath)) {
+        return { success: false, message: '開けるのは家屋調査報告書フォルダ内のPDFのみです。' };
+      }
+      const errorMessage = await shell.openPath(path.resolve(filePath));
+      if (errorMessage) {
+        return { success: false, message: `PDFを開けませんでした: ${errorMessage}` };
+      }
+      return { success: true };
+    } catch (error) {
+      console.error('home-visit:open-pdf error:', error);
+      return { success: false, message: 'PDFを開けませんでした。' };
+    }
+  });
+}
+
 app.whenReady().then(() => {
   registerAppProtocol();
   setupBackupIpc();
   setupHomeVisitIpc();
+  setupHomeVisitPdfIpc();
   createWindow();
 
   app.on('activate', () => {

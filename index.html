@@ -768,7 +768,10 @@
           <label style="font-size:0.75rem; font-weight:700; display:block;">特記事項・備考</label>
           <input type="text" id="patientFormNotes" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
         </div>
-        <button type="button" id="btnCreateHomeVisitReport" style="display:none; width:100%; padding:6px 12px; background:#f0fdfa; border:1px solid #5eead4; color:#0f766e; border-radius:4px; cursor:pointer; font-weight:700;" title="保存済みの患者情報を引き継いで reha-home-visit を起動します">🏠 家屋調査報告書を作成</button>
+        <div id="homeVisitButtonsRow" style="display:none; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnCreateHomeVisitReport" style="flex:1 1 220px; padding:6px 12px; background:#f0fdfa; border:1px solid #5eead4; color:#0f766e; border-radius:4px; cursor:pointer; font-weight:700;" title="保存済みの患者情報を引き継いで reha-home-visit を起動します">🏠 家屋調査報告書を作成</button>
+          <button type="button" id="btnOpenHomeVisitPdf" disabled style="flex:1 1 220px; padding:6px 12px; background:#f1f5f9; border:1px solid #cbd5e1; color:#94a3b8; border-radius:4px; cursor:not-allowed; font-weight:700;" title="家屋調査報告書PDFが未作成です">📄 PDF未作成</button>
+        </div>
         <div style="display:flex; justify-content:space-between; margin-top:8px;">
           <button type="button" id="btnDeletePatient" style="padding:6px 12px; background:#fff; border:1px solid #ef4444; color:#ef4444; border-radius:4px; cursor:pointer;">削除</button>
           <div style="display:flex; gap:8px;">

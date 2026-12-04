@@ -87,6 +87,37 @@ const backupBridge = {
    */
   openHomeVisitApp: (url) => {
     return ipcRenderer.invoke('open-home-visit-app', url);
+  },
+
+  /**
+   * 共有フォルダ（ドキュメント/RehaHomeVisitReports）内の家屋調査報告書PDFを探す
+   * 失敗時も例外にせず { exists: false } を返す
+   * @param {{ patientId: string, patientName: string }} query
+   * @returns {Promise<{ exists: boolean, filePath?: string, fileName?: string, updatedAt?: string }>}
+   */
+  findHomeVisitPdf: async (query) => {
+    try {
+      const res = await ipcRenderer.invoke('home-visit:find-pdf', {
+        patientId: String(query?.patientId ?? ''),
+        patientName: String(query?.patientName ?? '')
+      });
+      return res && res.exists ? res : { exists: false };
+    } catch (_) {
+      return { exists: false };
+    }
+  },
+
+  /**
+   * 共有フォルダ内のPDFをOS標準ビューアで開く（パス検証はメインプロセス側）
+   * @param {string} filePath
+   * @returns {Promise<{ success: boolean, message?: string }>}
+   */
+  openHomeVisitPdf: async (filePath) => {
+    try {
+      return await ipcRenderer.invoke('home-visit:open-pdf', String(filePath ?? ''));
+    } catch (_) {
+      return { success: false, message: 'PDFを開けませんでした。' };
+    }
   }
 };
 

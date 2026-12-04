@@ -49,6 +49,21 @@ export function buildHomeVisitUrl(payload) {
 }
 
 /**
+ * PDFの更新日時（ISO文字列など）→ 端末ローカルの YYYY/MM/DD。不正値は空文字
+ * @param {string|number|Date} value
+ * @returns {string}
+ */
+export function formatHomeVisitPdfDate(value) {
+  if (value === undefined || value === null || value === '') return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}/${m}/${day}`;
+}
+
+/**
  * スロット一覧から最も実施単位の多い担当セラピストIDを返す（同数なら ID 昇順）
  * 消炎・透析・NONE は除外
  * @param {Array<{ therapist?: string, therapistId?: string, units?: number, isAnalgesia?: boolean }>} slots
