@@ -90,7 +90,7 @@ const backupBridge = {
   },
 
   /**
-   * 共有フォルダ（ドキュメント/RehaHomeVisitReports）内の家屋調査報告書PDFを探す
+   * 連携フォルダ（ドキュメント/家屋調査報告書PDF → 旧 RehaHomeVisitReports）内の家屋調査報告書PDFを探す
    * 失敗時も例外にせず { exists: false } を返す
    * @param {{ patientId: string, patientName: string }} query
    * @returns {Promise<{ exists: boolean, filePath?: string, fileName?: string, updatedAt?: string }>}
@@ -141,7 +141,7 @@ const backupBridge = {
     }
   },
 
-  /** 連携PDFフォルダを既定（ドキュメント/RehaHomeVisitReports）へ戻す */
+  /** 連携PDFフォルダを既定（ドキュメント/家屋調査報告書PDF）へ戻す */
   resetHomeVisitFolder: async () => {
     try {
       return await ipcRenderer.invoke('home-visit:reset-folder');

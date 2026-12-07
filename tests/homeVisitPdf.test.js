@@ -13,7 +13,9 @@ import { formatHomeVisitPdfDate } from '../js/core/homeVisitLink.js';
 const require = createRequire(import.meta.url);
 const {
   REPORTS_DIR_NAME,
+  LEGACY_REPORTS_DIR_NAME,
   getReportsDir,
+  getLegacyReportsDir,
   loadCustomReportsDir,
   saveCustomReportsDir,
   resolveReportsDir,
@@ -42,9 +44,11 @@ afterEach(() => {
 });
 
 describe('getReportsDir', () => {
-  test('Documents 配下の RehaHomeVisitReports', () => {
+  test('最新標準は Documents 配下の 家屋調査報告書PDF、旧互換は RehaHomeVisitReports', () => {
     assert.equal(path.basename(reportsDir), REPORTS_DIR_NAME);
-    assert.equal(REPORTS_DIR_NAME, 'RehaHomeVisitReports');
+    assert.equal(REPORTS_DIR_NAME, '家屋調査報告書PDF');
+    assert.equal(LEGACY_REPORTS_DIR_NAME, 'RehaHomeVisitReports');
+    assert.equal(path.basename(getLegacyReportsDir(tmpRoot)), 'RehaHomeVisitReports');
   });
 });
 
@@ -141,11 +145,12 @@ describe('氏名＋様の表記・連携フォルダ設定', () => {
     assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'P001', patientName: '' }).exists, true);
   });
 
-  test('連携フォルダ: 未設定なら既定 RehaHomeVisitReports、設定後はそのフォルダを優先', () => {
+  test('連携フォルダ: 未設定なら既定（最新→旧の2フォルダ）、設定後はそのフォルダのみ', () => {
     const userData = path.join(tmpRoot, 'userData');
     const def = resolveReportsDir(tmpRoot, userData);
     assert.equal(def.dir, getReportsDir(tmpRoot));
     assert.equal(def.isCustom, false);
+    assert.deepEqual(def.dirs, [getReportsDir(tmpRoot), getLegacyReportsDir(tmpRoot)]);
 
     const shared = path.join(tmpRoot, 'shared');
     fs.mkdirSync(shared, { recursive: true });
@@ -155,6 +160,7 @@ describe('氏名＋様の表記・連携フォルダ設定', () => {
     assert.equal(custom.dir, shared);
     assert.equal(custom.isCustom, true);
     assert.equal(custom.exists, true);
+    assert.deepEqual(custom.dirs, [shared]);
 
     fs.writeFileSync(path.join(shared, 'P009_x.pdf'), '%PDF');
     assert.equal(findHomeVisitPdf(custom.dir, { patientId: 'P009' }).exists, true);
@@ -172,5 +178,101 @@ describe('氏名＋様の表記・連携フォルダ設定', () => {
     fs.writeFileSync(path.join(userData, 'home-visit-config.json'), '{broken');
     assert.equal(loadCustomReportsDir(userData), '');
     assert.equal(resolveReportsDir(tmpRoot, userData).isCustom, false);
+  });
+});
+
+describe('最新仕様（家屋調査報告書PDF フォルダ・新命名規則）', () => {
+  let legacyDir;
+  beforeEach(() => {
+    legacyDir = getLegacyReportsDir(tmpRoot);
+    fs.mkdirSync(reportsDir, { recursive: true });
+  });
+
+  test('患者IDあり: P001_田中太郎様_家屋調査報告書.pdf / P001_家屋調査報告書.pdf のどちらもヒット', () => {
+    touch('P001_田中太郎様_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'P001', patientName: '田中 太郎' }).fileName, 'P001_田中太郎様_家屋調査報告書.pdf');
+    fs.rmSync(path.join(reportsDir, 'P001_田中太郎様_家屋調査報告書.pdf'));
+    touch('P001_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'P001', patientName: '' }).fileName, 'P001_家屋調査報告書.pdf');
+    // 別ID（P0011）は前方一致しない
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'P00', patientName: '' }).exists, false);
+  });
+
+  test('患者IDなし: 田中太郎様_家屋調査報告書_20261207.pdf（日付付き）を氏名（空白除去）で検出', () => {
+    touch('田中太郎様_家屋調査報告書_20261207.pdf');
+    for (const name of ['田中太郎', '田中 太郎', '田中　太郎']) {
+      assert.equal(
+        findHomeVisitPdf(reportsDir, { patientId: '', patientName: name }).fileName,
+        '田中太郎様_家屋調査報告書_20261207.pdf', name
+      );
+    }
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: '', patientName: '田中次郎' }).exists, false);
+  });
+
+  test('ID一致なし → 氏名で日付付き/様付き/旧形式にフォールバック、複数なら更新日時が最新', () => {
+    const old = new Date('2026-01-01T00:00:00Z');
+    const mid = new Date('2026-06-01T00:00:00Z');
+    const latest = new Date('2026-12-07T00:00:00Z');
+    touch('田中太郎_家屋調査報告書.pdf', '%PDF', old);
+    touch('田中太郎様_家屋調査報告書.pdf', '%PDF', mid);
+    touch('田中太郎様_家屋調査報告書_20261207.pdf', '%PDF', latest);
+    const res = findHomeVisitPdf(reportsDir, { patientId: 'ZZZ', patientName: '田中太郎' });
+    assert.equal(res.fileName, '田中太郎様_家屋調査報告書_20261207.pdf');
+    fs.rmSync(res.filePath);
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'ZZZ', patientName: '田中太郎' }).fileName, '田中太郎様_家屋調査報告書.pdf');
+  });
+
+  test('最新フォルダを優先し、見つからない場合のみ旧フォルダ RehaHomeVisitReports を検索', () => {
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, 'P001_旧.pdf'), '%PDF');
+    const dirs = [reportsDir, legacyDir];
+    // 最新フォルダに無い → 旧フォルダのPDF
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P001' }).filePath, path.join(legacyDir, 'P001_旧.pdf'));
+    // 両方にある → 最新フォルダ側
+    touch('P001_田中太郎様_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P001' }).filePath, path.join(reportsDir, 'P001_田中太郎様_家屋調査報告書.pdf'));
+    // どちらにも無い
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P999', patientName: '' }).exists, false);
+  });
+
+  test('open検証: 最新・旧フォルダ配下のPDFは許可、許可外フォルダ・..・前方一致の別フォルダは拒否', () => {
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const latestPdf = touch('P001_田中太郎様_家屋調査報告書.pdf');
+    const legacyPdf = path.join(legacyDir, 'P002_旧.pdf');
+    fs.writeFileSync(legacyPdf, '%PDF');
+    const allowed = [reportsDir, legacyDir];
+    assert.equal(isAllowedPdfPath(allowed, latestPdf), true);
+    assert.equal(isAllowedPdfPath(allowed, legacyPdf), true);
+
+    // 許可外フォルダ
+    const outside = path.join(tmpRoot, 'other');
+    fs.mkdirSync(outside);
+    const outsidePdf = path.join(outside, 'P003.pdf');
+    fs.writeFileSync(outsidePdf, '%PDF');
+    assert.equal(isAllowedPdfPath(allowed, outsidePdf), false);
+
+    // 前方一致だけの別フォルダ（家屋調査報告書PDF_evil）
+    const evil = `${reportsDir}_evil`;
+    fs.mkdirSync(evil);
+    const evilPdf = path.join(evil, 'P004.pdf');
+    fs.writeFileSync(evilPdf, '%PDF');
+    assert.equal(isAllowedPdfPath(allowed, evilPdf), false);
+
+    // .. による脱出・PDF以外・存在しないファイル
+    assert.equal(isAllowedPdfPath(allowed, path.join(reportsDir, '..', 'other', 'P003.pdf')), false);
+    touch('note.txt', 'x');
+    assert.equal(isAllowedPdfPath(allowed, path.join(reportsDir, 'note.txt')), false);
+    assert.equal(isAllowedPdfPath(allowed, path.join(reportsDir, 'none.pdf')), false);
+
+    // シンボリックリンクで許可外PDFを指す → 実体パスで拒否
+    const link = path.join(reportsDir, 'link.pdf');
+    try {
+      fs.symlinkSync(outsidePdf, link);
+      assert.equal(isAllowedPdfPath(allowed, link), false);
+    } catch (_) {
+      // シンボリックリンク作成不可の環境ではスキップ
+    }
+    // 空の許可リスト
+    assert.equal(isAllowedPdfPath([], latestPdf), false);
   });
 });

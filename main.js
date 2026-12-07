@@ -163,7 +163,7 @@ function setupHomeVisitIpc() {
   });
 }
 
-/** 連携PDFフォルダ（ユーザー設定 > 既定 <Documents>/RehaHomeVisitReports） */
+/** 連携PDFフォルダ（ユーザー設定 > 既定: <Documents>/家屋調査報告書PDF → 旧 RehaHomeVisitReports） */
 function currentReportsDir() {
   return resolveReportsDir(app.getPath('documents'), app.getPath('userData'));
 }
@@ -219,7 +219,7 @@ function setupHomeVisitPdfIpc() {
 
   ipcMain.handle('home-visit:find-pdf', async (event, query) => {
     try {
-      const reportsDir = currentReportsDir().dir;
+      const reportsDir = currentReportsDir().dirs;
       return findHomeVisitPdf(reportsDir, {
         patientId: query?.patientId,
         patientName: query?.patientName
@@ -232,7 +232,7 @@ function setupHomeVisitPdfIpc() {
 
   ipcMain.handle('home-visit:open-pdf', async (event, filePath) => {
     try {
-      const reportsDir = currentReportsDir().dir;
+      const reportsDir = currentReportsDir().dirs;
       if (!isAllowedPdfPath(reportsDir, filePath)) {
         return { success: false, message: '開けるのは連携PDFフォルダ内のPDFのみです。' };
       }
