@@ -72,7 +72,24 @@ export function formatHomeVisitPdfDate(value) {
 }
 
 /**
- * スロット一覧から最も実施単位の多い担当セラピストIDを返す（同数なら ID 昇順）
+ * 患者台帳に「明示的に」登録された担当セラピストID（なければ ''）。
+ * スケジュール実績からの推定は行わない（実際の訪問担当者と最多単位者は異なることが多く、
+ * URLで送ると家屋調査アプリ側の担当者設定 localStorage を意図せず上書きするため）。
+ * 'NONE' / 'ANALGESIA' は未登録扱い。
+ * @param {object} patient
+ * @returns {string}
+ */
+export function resolveExplicitTherapistId(patient) {
+  const id = String(
+    patient?.mainTherapistId || patient?.assignedTherapistId
+    || patient?.primaryTherapistId || patient?.therapistId || ''
+  ).trim();
+  return id === 'NONE' || id === 'ANALGESIA' ? '' : id;
+}
+
+/**
+ * スロット一覧から最も実施単位の多い担当セラピストIDを返す
+ * （※家屋調査アプリ連携の URL には使用しない。他用途向けの純粋関数として残置）（同数なら ID 昇順）
  * 消炎・透析・NONE は除外
  * @param {Array<{ therapist?: string, therapistId?: string, units?: number, isAnalgesia?: boolean }>} slots
  * @returns {string}

@@ -9,9 +9,8 @@ import {
   PATIENT_STATUS, evaluatePatientStatus, shouldOfferPlanStatusReset
 } from '../store/patientStore.js';
 import { getTherapistById } from '../store/therapistStore.js';
-import { aggregateFromAppSchedule } from '../store/scheduleStore.js';
 import {
-  buildHomeVisitPayload, buildHomeVisitUrl, pickMainTherapistId, formatHomeVisitPdfDate
+  buildHomeVisitPayload, buildHomeVisitUrl, resolveExplicitTherapistId, formatHomeVisitPdfDate
 } from '../core/homeVisitLink.js';
 import { showToast } from '../ui/toast.js';
 import { printInpatientDeadlineA6 } from '../print/inpatientDeadlineA6Print.js';
@@ -360,31 +359,16 @@ export function renderPatientView() {
 }
 
 /**
- * 患者の担当セラピスト名を解決（台帳の担当ID → 当月・前月の最多実施セラピスト）。不明なら空文字。
+ * 家屋調査アプリへ渡す担当セラピスト名を解決する。
+ * 患者台帳に明示的な担当ID（mainTherapistId 等）が登録され、スタッフマスタに存在する場合のみ名前を返す。
+ * 未登録・マスタ不一致は空文字（スケジュール実績からの自動推定は行わない）。
  * @param {object} patient
  * @returns {string}
  */
 function resolveHomeVisitTherapistName(patient) {
-  const masterId = String(
-    patient.mainTherapistId || patient.assignedTherapistId || patient.primaryTherapistId || patient.therapistId || ''
-  ).trim();
-  if (masterId && masterId !== 'NONE' && masterId !== 'ANALGESIA') {
-    const t = getTherapistById(masterId);
-    if (t?.name) return t.name;
-  }
-
-  try {
-    const now = new Date();
-    for (let back = 0; back < 2; back += 1) {
-      const d = new Date(now.getFullYear(), now.getMonth() - back, 1);
-      const agg = aggregateFromAppSchedule(d.getFullYear(), d.getMonth() + 1);
-      const tid = pickMainTherapistId(agg?.patientMap?.[patient.id]?.slots);
-      if (tid) return getTherapistById(tid)?.name || '';
-    }
-  } catch (error) {
-    console.error('resolveHomeVisitTherapistName error:', error);
-  }
-  return '';
+  const masterId = resolveExplicitTherapistId(patient);
+  if (!masterId) return '';
+  return getTherapistById(masterId)?.name || '';
 }
 
 /**

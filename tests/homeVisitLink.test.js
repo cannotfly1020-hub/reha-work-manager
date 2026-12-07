@@ -7,7 +7,8 @@ import {
   HOME_VISIT_QUERY_KEYS,
   buildHomeVisitPayload,
   buildHomeVisitUrl,
-  pickMainTherapistId
+  pickMainTherapistId,
+  resolveExplicitTherapistId
 } from '../js/core/homeVisitLink.js';
 
 describe('buildHomeVisitUrl', () => {
@@ -71,6 +72,37 @@ describe('buildHomeVisitUrl autoPrint（現場調査票の自動印刷）', () =
     const parsed = new URL(buildHomeVisitUrl(payload, { autoPrint: 'fieldSheet' }));
     assert.equal(parsed.protocol, 'reha-home-visit:');
     assert.equal(parsed.hostname, 'open');
+  });
+});
+
+describe('resolveExplicitTherapistId（スケジュール実績からの自動推定なし）', () => {
+  test('台帳に明示登録された担当IDのみ返す（mainTherapistId > assignedTherapistId > primaryTherapistId > therapistId）', () => {
+    assert.equal(resolveExplicitTherapistId({ mainTherapistId: 'T1', therapistId: 'T9' }), 'T1');
+    assert.equal(resolveExplicitTherapistId({ assignedTherapistId: 'T2' }), 'T2');
+    assert.equal(resolveExplicitTherapistId({ primaryTherapistId: ' T3 ' }), 'T3');
+    assert.equal(resolveExplicitTherapistId({ therapistId: 'T4' }), 'T4');
+  });
+
+  test('未登録・NONE・ANALGESIA・null は空文字（通常の画面登録患者）', () => {
+    assert.equal(resolveExplicitTherapistId({ id: 'P1', name: '田中' }), '');
+    assert.equal(resolveExplicitTherapistId({ mainTherapistId: 'NONE' }), '');
+    assert.equal(resolveExplicitTherapistId({ mainTherapistId: 'ANALGESIA' }), '');
+    assert.equal(resolveExplicitTherapistId(null), '');
+  });
+
+  test('担当IDなしの患者では therapistName= が空のまま（キーは必ず付与・autoPrint 付きでも同様）', () => {
+    const patient = { id: 'P1', name: '田中 太郎' };
+    const payload = buildHomeVisitPayload(patient, '');
+    const url = buildHomeVisitUrl(payload);
+    assert.ok(url.includes('&therapistName='));
+    assert.equal(new URL(url).searchParams.get('therapistName'), '');
+    const sheet = buildHomeVisitUrl(payload, { autoPrint: 'fieldSheet' });
+    assert.equal(new URL(sheet).searchParams.get('therapistName'), '');
+    assert.equal(new URL(sheet).searchParams.get('autoPrint'), 'fieldSheet');
+    assert.deepEqual(
+      url.split('?')[1].split('&').map((kv) => kv.split('=')[0]),
+      [...HOME_VISIT_QUERY_KEYS]
+    );
   });
 });
 
