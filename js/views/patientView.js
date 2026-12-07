@@ -419,30 +419,63 @@ async function launchHomeVisitReport(patientId) {
 /** 現在表示中の家屋調査PDFの実パス（find-pdf の結果。クリック時に open-pdf へ渡す） */
 let currentHomeVisitPdfPath = '';
 
-/** PDFボタンを「PDF未作成」のグレー表示（無効）へ戻し、作成ボタンの文言も初期化 */
+/** 「PDF未作成」バッジ（グレー）/「PDF作成済み」バッジ（緑）の見た目を切り替える */
+function setHomeVisitPdfStatusBadge(created, dateLabel = '') {
+  const badge = document.getElementById('homeVisitPdfStatus');
+  if (!badge) return;
+  if (created) {
+    badge.textContent = `✅ PDF作成済み${dateLabel ? `（最終更新: ${dateLabel}）` : ''}`;
+    badge.style.background = '#dcfce7';
+    badge.style.color = '#166534';
+    badge.style.borderColor = '#86efac';
+  } else {
+    badge.textContent = 'PDF未作成';
+    badge.style.background = '#f1f5f9';
+    badge.style.color = '#64748b';
+    badge.style.borderColor = '#cbd5e1';
+  }
+}
+
+/** 「PDF未作成」表示へ戻し（報告書PDFを開くボタンは非表示）、作成ボタンの文言も初期化 */
 function resetHomeVisitPdfButton() {
   currentHomeVisitPdfPath = '';
   const pdfBtn = document.getElementById('btnOpenHomeVisitPdf');
   const createBtn = document.getElementById('btnCreateHomeVisitReport');
   if (createBtn) createBtn.textContent = '🏠 家屋調査報告書を作成';
+  setHomeVisitPdfStatusBadge(false);
   if (!pdfBtn) return;
   pdfBtn.disabled = true;
-  pdfBtn.textContent = '📄 PDF未作成';
+  pdfBtn.style.display = 'none';
   pdfBtn.title = '家屋調査報告書PDFが未作成です';
-  pdfBtn.style.background = '#f1f5f9';
-  pdfBtn.style.borderColor = '#cbd5e1';
-  pdfBtn.style.color = '#94a3b8';
-  pdfBtn.style.cursor = 'not-allowed';
+}
+
+/** 連携PDFフォルダのパス表示・「既定に戻す」ボタンの表示を更新 */
+async function refreshHomeVisitFolderLabel() {
+  const bridge = window.desktopApp || window.electronBackup;
+  const label = document.getElementById('homeVisitFolderLabel');
+  const resetBtn = document.getElementById('btnResetHomeVisitFolder');
+  if (!label || !bridge || typeof bridge.getHomeVisitFolder !== 'function') return;
+  try {
+    const res = await bridge.getHomeVisitFolder();
+    if (!res?.success) return;
+    label.textContent = `📁 ${res.dir}${res.exists ? '' : '（フォルダ未作成）'}`;
+    label.title = res.dir;
+    if (resetBtn) resetBtn.style.display = res.isCustom ? 'inline-block' : 'none';
+  } catch (_) {
+    // 表示のみのため無視
+  }
 }
 
 /**
- * 共有フォルダ（ドキュメント/RehaHomeVisitReports）の家屋調査PDFの有無を確認してボタンへ反映
+ * 連携PDFフォルダ内の家屋調査PDFの有無を確認して表示へ反映
+ * （{patientId}_ で始まる .pdf、または {氏名}様_家屋調査報告書.pdf）
  * ブラウザ環境（desktopApp なし）や取得失敗時は「PDF未作成」のまま（エラーにしない）
  * @param {object} patient
  */
 async function refreshHomeVisitPdfButton(patient) {
   const bridge = window.desktopApp || window.electronBackup;
   if (!bridge || typeof bridge.findHomeVisitPdf !== 'function') return;
+  refreshHomeVisitFolderLabel();
 
   let res = { exists: false };
   try {
@@ -453,21 +486,59 @@ async function refreshHomeVisitPdfButton(patient) {
 
   // 非同期の間に別患者へ切り替わった・モーダルが閉じた場合は反映しない
   if (editingPatientId !== patient.id) return;
-  if (!res?.exists || !res.filePath) return;
+  if (!res?.exists || !res.filePath) {
+    // 後からPDFが消えた場合（再検索時）も未作成表示へ戻す
+    resetHomeVisitPdfButton();
+    return;
+  }
 
   currentHomeVisitPdfPath = res.filePath;
   const dateLabel = formatHomeVisitPdfDate(res.updatedAt);
   const createBtn = document.getElementById('btnCreateHomeVisitReport');
   const pdfBtn = document.getElementById('btnOpenHomeVisitPdf');
+  setHomeVisitPdfStatusBadge(true, dateLabel);
   if (createBtn) createBtn.textContent = '🏠 家屋調査報告書を作成（編集）';
   if (pdfBtn) {
     pdfBtn.disabled = false;
-    pdfBtn.textContent = `📄 家屋調査PDFを開く${dateLabel ? `（最終更新: ${dateLabel}）` : ''}`;
+    pdfBtn.style.display = 'block';
+    pdfBtn.textContent = '📄 報告書PDFを開く';
     pdfBtn.title = res.fileName || '家屋調査報告書PDFを開く';
     pdfBtn.style.background = '#eff6ff';
     pdfBtn.style.borderColor = '#93c5fd';
     pdfBtn.style.color = '#1d4ed8';
     pdfBtn.style.cursor = 'pointer';
+  }
+}
+
+/** 編集中の患者について家屋調査PDFを再検索（更新ボタン・ウィンドウ再アクティブ時） */
+function rescanHomeVisitPdfForEditingPatient() {
+  const modal = document.getElementById('modalPatientEdit');
+  if (!editingPatientId || !modal?.classList.contains('active')) return;
+  const p = getPatientById(editingPatientId);
+  if (p) refreshHomeVisitPdfButton(p);
+}
+
+/** 「📂 連携PDFフォルダを変更」 / 「既定に戻す」 */
+async function changeHomeVisitFolder(reset = false) {
+  const bridge = window.desktopApp || window.electronBackup;
+  const method = reset ? 'resetHomeVisitFolder' : 'chooseHomeVisitFolder';
+  if (!bridge || typeof bridge[method] !== 'function') {
+    showToast('連携PDFフォルダの変更はデスクトップ版でのみ利用できます', 'warn');
+    return;
+  }
+  try {
+    const res = await bridge[method]();
+    if (res?.canceled) return;
+    if (!res?.success) {
+      showToast(res?.message || 'フォルダを変更できませんでした', 'error');
+      return;
+    }
+    showToast(`連携PDFフォルダ: ${res.dir}`, 'success');
+    await refreshHomeVisitFolderLabel();
+    rescanHomeVisitPdfForEditingPatient();
+  } catch (error) {
+    console.error('changeHomeVisitFolder error:', error);
+    showToast('フォルダを変更できませんでした', 'error');
   }
 }
 
@@ -503,6 +574,11 @@ function setupPatientModalListeners() {
     if (editingPatientId) launchHomeVisitReport(editingPatientId);
   });
   document.getElementById('btnOpenHomeVisitPdf')?.addEventListener('click', openHomeVisitPdf);
+  document.getElementById('btnRefreshHomeVisitPdf')?.addEventListener('click', rescanHomeVisitPdfForEditingPatient);
+  document.getElementById('btnChangeHomeVisitFolder')?.addEventListener('click', () => changeHomeVisitFolder(false));
+  document.getElementById('btnResetHomeVisitFolder')?.addEventListener('click', () => changeHomeVisitFolder(true));
+  // 家屋調査アプリで保存後にこのウィンドウへ戻ったとき、自動で再検索する
+  window.addEventListener('focus', rescanHomeVisitPdfForEditingPatient);
 
   btnDelete?.addEventListener('click', () => {
     if (!editingPatientId) return;

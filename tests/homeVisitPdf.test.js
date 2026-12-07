@@ -14,6 +14,9 @@ const require = createRequire(import.meta.url);
 const {
   REPORTS_DIR_NAME,
   getReportsDir,
+  loadCustomReportsDir,
+  saveCustomReportsDir,
+  resolveReportsDir,
   sanitizeFileNamePart,
   findHomeVisitPdf,
   isAllowedPdfPath
@@ -120,5 +123,54 @@ describe('formatHomeVisitPdfDate', () => {
     assert.equal(formatHomeVisitPdfDate(''), '');
     assert.equal(formatHomeVisitPdfDate('invalid'), '');
     assert.equal(formatHomeVisitPdfDate(undefined), '');
+  });
+});
+
+describe('氏名＋様の表記・連携フォルダ設定', () => {
+  test('{氏名}様_家屋調査報告書.pdf を氏名（空白除去）で検出できる', () => {
+    fs.mkdirSync(reportsDir, { recursive: true });
+    touch('田中太郎様_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'ZZZ', patientName: '田中 太郎' }).fileName, '田中太郎様_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'ZZZ', patientName: '田中　太郎' }).exists, true);
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'ZZZ', patientName: '山田花子' }).exists, false);
+  });
+
+  test('{patientId}_ 始まりの日本語名PDFも検出（P001_田中太郎様_家屋調査報告書.pdf）', () => {
+    fs.mkdirSync(reportsDir, { recursive: true });
+    touch('P001_田中太郎様_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'P001', patientName: '' }).exists, true);
+  });
+
+  test('連携フォルダ: 未設定なら既定 RehaHomeVisitReports、設定後はそのフォルダを優先', () => {
+    const userData = path.join(tmpRoot, 'userData');
+    const def = resolveReportsDir(tmpRoot, userData);
+    assert.equal(def.dir, getReportsDir(tmpRoot));
+    assert.equal(def.isCustom, false);
+
+    const shared = path.join(tmpRoot, 'shared');
+    fs.mkdirSync(shared, { recursive: true });
+    assert.equal(saveCustomReportsDir(userData, shared), true);
+    assert.equal(loadCustomReportsDir(userData), shared);
+    const custom = resolveReportsDir(tmpRoot, userData);
+    assert.equal(custom.dir, shared);
+    assert.equal(custom.isCustom, true);
+    assert.equal(custom.exists, true);
+
+    fs.writeFileSync(path.join(shared, 'P009_x.pdf'), '%PDF');
+    assert.equal(findHomeVisitPdf(custom.dir, { patientId: 'P009' }).exists, true);
+    assert.equal(isAllowedPdfPath(custom.dir, path.join(shared, 'P009_x.pdf')), true);
+    assert.equal(isAllowedPdfPath(getReportsDir(tmpRoot), path.join(shared, 'P009_x.pdf')), false);
+
+    assert.equal(saveCustomReportsDir(userData, ''), true);
+    assert.equal(resolveReportsDir(tmpRoot, userData).isCustom, false);
+  });
+
+  test('連携フォルダ: 相対パス・壊れた設定ファイルは無視して既定に戻る', () => {
+    const userData = path.join(tmpRoot, 'userData2');
+    assert.equal(saveCustomReportsDir(userData, 'relative/dir'), false);
+    fs.mkdirSync(userData, { recursive: true });
+    fs.writeFileSync(path.join(userData, 'home-visit-config.json'), '{broken');
+    assert.equal(loadCustomReportsDir(userData), '');
+    assert.equal(resolveReportsDir(tmpRoot, userData).isCustom, false);
   });
 });

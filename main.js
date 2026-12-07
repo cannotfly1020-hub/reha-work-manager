@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, protocol, net, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, protocol, net, ipcMain, dialog } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
@@ -26,7 +26,9 @@ if (!gotTheLock) {
 let mainWindow = null;
 
 const { getBackupDirectoryPath, setupBackupIpc } = require('./main/backupIpc');
-const { getReportsDir, findHomeVisitPdf, isAllowedPdfPath } = require('./main/homeVisitPdf');
+const {
+  resolveReportsDir, saveCustomReportsDir, findHomeVisitPdf, isAllowedPdfPath
+} = require('./main/homeVisitPdf');
 
 function isInsideAppDirectory(filePath) {
   const root = path.resolve(__dirname);
@@ -161,14 +163,63 @@ function setupHomeVisitIpc() {
   });
 }
 
+/** 連携PDFフォルダ（ユーザー設定 > 既定 <Documents>/RehaHomeVisitReports） */
+function currentReportsDir() {
+  return resolveReportsDir(app.getPath('documents'), app.getPath('userData'));
+}
+
 /**
- * 家屋調査報告書PDF（<Documents>/RehaHomeVisitReports）の有無確認・表示。
- * PDF本体は localStorage に保存せず、OS標準ビューアで共有フォルダのファイルを直接開く。
+ * 家屋調査報告書PDFの有無確認・表示・連携フォルダ設定。
+ * PDF本体は localStorage に保存せず、OS標準ビューアで連携フォルダのファイルを直接開く。
  */
 function setupHomeVisitPdfIpc() {
+  ipcMain.handle('home-visit:get-folder', async () => {
+    try {
+      return { success: true, ...currentReportsDir() };
+    } catch (error) {
+      console.error('home-visit:get-folder error:', error);
+      return { success: false, message: '連携PDFフォルダを取得できませんでした。' };
+    }
+  });
+
+  // 「📂 連携PDFフォルダを変更」: フォルダ選択ダイアログ（院内共有サーバーも可）
+  ipcMain.handle('home-visit:choose-folder', async () => {
+    try {
+      const current = currentReportsDir();
+      const options = {
+        title: '連携PDFフォルダを選択（家屋調査報告書アプリと同じフォルダを指定）',
+        defaultPath: current.exists ? current.dir : app.getPath('documents'),
+        properties: ['openDirectory', 'createDirectory']
+      };
+      const result = mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths?.[0]) return { success: false, canceled: true };
+      if (!saveCustomReportsDir(app.getPath('userData'), result.filePaths[0])) {
+        return { success: false, message: 'フォルダ設定を保存できませんでした。' };
+      }
+      return { success: true, ...currentReportsDir() };
+    } catch (error) {
+      console.error('home-visit:choose-folder error:', error);
+      return { success: false, message: 'フォルダを変更できませんでした。' };
+    }
+  });
+
+  ipcMain.handle('home-visit:reset-folder', async () => {
+    try {
+      if (!saveCustomReportsDir(app.getPath('userData'), '')) {
+        return { success: false, message: 'フォルダ設定を初期化できませんでした。' };
+      }
+      return { success: true, ...currentReportsDir() };
+    } catch (error) {
+      console.error('home-visit:reset-folder error:', error);
+      return { success: false, message: 'フォルダ設定を初期化できませんでした。' };
+    }
+  });
+
   ipcMain.handle('home-visit:find-pdf', async (event, query) => {
     try {
-      const reportsDir = getReportsDir(app.getPath('documents'));
+      const reportsDir = currentReportsDir().dir;
       return findHomeVisitPdf(reportsDir, {
         patientId: query?.patientId,
         patientName: query?.patientName
@@ -181,9 +232,9 @@ function setupHomeVisitPdfIpc() {
 
   ipcMain.handle('home-visit:open-pdf', async (event, filePath) => {
     try {
-      const reportsDir = getReportsDir(app.getPath('documents'));
+      const reportsDir = currentReportsDir().dir;
       if (!isAllowedPdfPath(reportsDir, filePath)) {
-        return { success: false, message: '開けるのは家屋調査報告書フォルダ内のPDFのみです。' };
+        return { success: false, message: '開けるのは連携PDFフォルダ内のPDFのみです。' };
       }
       const errorMessage = await shell.openPath(path.resolve(filePath));
       if (errorMessage) {

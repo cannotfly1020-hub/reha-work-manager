@@ -118,6 +118,36 @@ const backupBridge = {
     } catch (_) {
       return { success: false, message: 'PDFを開けませんでした。' };
     }
+  },
+
+  /**
+   * 現在の連携PDFフォルダ（ユーザー設定 > 既定）
+   * @returns {Promise<{ success: boolean, dir?: string, isCustom?: boolean, exists?: boolean, message?: string }>}
+   */
+  getHomeVisitFolder: async () => {
+    try {
+      return await ipcRenderer.invoke('home-visit:get-folder');
+    } catch (_) {
+      return { success: false, message: '連携PDFフォルダを取得できませんでした。' };
+    }
+  },
+
+  /** 連携PDFフォルダをダイアログで変更（キャンセル時は { success:false, canceled:true }） */
+  chooseHomeVisitFolder: async () => {
+    try {
+      return await ipcRenderer.invoke('home-visit:choose-folder');
+    } catch (_) {
+      return { success: false, message: 'フォルダを変更できませんでした。' };
+    }
+  },
+
+  /** 連携PDFフォルダを既定（ドキュメント/RehaHomeVisitReports）へ戻す */
+  resetHomeVisitFolder: async () => {
+    try {
+      return await ipcRenderer.invoke('home-visit:reset-folder');
+    } catch (_) {
+      return { success: false, message: 'フォルダ設定を初期化できませんでした。' };
+    }
   }
 };
 
