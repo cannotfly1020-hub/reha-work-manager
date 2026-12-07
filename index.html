@@ -780,10 +780,10 @@
             <button type="button" id="btnPrintHomeVisitFieldSheet" style="flex:1 1 200px; padding:6px 12px; background:#fffbeb; border:1px solid #fcd34d; color:#b45309; border-radius:4px; cursor:pointer; font-weight:700;" title="家屋調査アプリを起動して手書き用の現場調査票を印刷">📋 現場調査票を印刷</button>
             <button type="button" id="btnOpenHomeVisitPdf" disabled style="flex:1 1 200px; padding:6px 12px; background:#f1f5f9; border:1px solid #cbd5e1; color:#94a3b8; border-radius:4px; cursor:not-allowed; font-weight:700; display:none;" title="家屋調査報告書PDFが未作成です">📄 報告書PDFを開く</button>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <button type="button" id="btnChangeHomeVisitFolder" style="padding:4px 10px; background:#fff; border:1px solid #cbd5e1; color:#334155; border-radius:4px; cursor:pointer; font-size:0.75rem; font-weight:700;" title="家屋調査報告書アプリと同じフォルダを指定すると同期します（院内共有サーバーも可）">📂 連携PDFフォルダを変更</button>
-            <button type="button" id="btnResetHomeVisitFolder" style="display:none; padding:4px 8px; background:#fff; border:1px solid #cbd5e1; color:#64748b; border-radius:4px; cursor:pointer; font-size:0.7rem;" title="既定のフォルダへ戻します">既定に戻す</button>
-            <span id="homeVisitFolderLabel" style="font-size:0.7rem; color:#64748b; word-break:break-all; flex:1 1 200px;"></span>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:nowrap; font-size:0.7rem;">
+            <span id="homeVisitFolderLabel" style="flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#64748b;">参照先: 初期フォルダ（家屋調査報告書PDF）</span>
+            <button type="button" id="btnChangeHomeVisitFolder" style="flex:0 0 auto; padding:2px 8px; background:#fff; border:1px solid #cbd5e1; color:#334155; border-radius:4px; cursor:pointer; font-size:0.7rem; font-weight:700;" title="家屋調査報告書アプリの保存先と同じフォルダを指定すると同期します（院内共有フォルダも可）">📂 参照先変更</button>
+            <button type="button" id="btnResetHomeVisitFolder" style="display:none; flex:0 0 auto; padding:2px 8px; background:#fff; border:1px solid #cbd5e1; color:#64748b; border-radius:4px; cursor:pointer; font-size:0.7rem;" title="初期フォルダ（ドキュメント/家屋調査報告書PDF）へ戻します">🔄 初期に戻す</button>
           </div>
         </div>
         <div style="display:flex; justify-content:space-between; margin-top:8px;">

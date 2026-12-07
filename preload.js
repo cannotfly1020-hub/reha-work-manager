@@ -90,16 +90,18 @@ const backupBridge = {
   },
 
   /**
-   * 連携フォルダ（ドキュメント/家屋調査報告書PDF → 旧 RehaHomeVisitReports）内の家屋調査報告書PDFを探す
+   * 家屋調査報告書PDFを探す。customFolderPath 指定時はそのフォルダのみ、
+   * 未指定時は ドキュメント/家屋調査報告書PDF → 旧 RehaHomeVisitReports の順。
    * 失敗時も例外にせず { exists: false } を返す
-   * @param {{ patientId: string, patientName: string }} query
+   * @param {{ patientId: string, patientName: string, customFolderPath?: string }} query
    * @returns {Promise<{ exists: boolean, filePath?: string, fileName?: string, updatedAt?: string }>}
    */
   findHomeVisitPdf: async (query) => {
     try {
       const res = await ipcRenderer.invoke('home-visit:find-pdf', {
         patientId: String(query?.patientId ?? ''),
-        patientName: String(query?.patientName ?? '')
+        patientName: String(query?.patientName ?? ''),
+        customFolderPath: String(query?.customFolderPath ?? '')
       });
       return res && res.exists ? res : { exists: false };
     } catch (_) {
@@ -108,45 +110,29 @@ const backupBridge = {
   },
 
   /**
-   * 共有フォルダ内のPDFをOS標準ビューアで開く（パス検証はメインプロセス側）
+   * 参照フォルダ内のPDFをOS標準ビューアで開く（パス検証はメインプロセス側）
    * @param {string} filePath
+   * @param {string} [customFolderPath] 検索時に使った参照フォルダ（未指定=既定フォルダ）
    * @returns {Promise<{ success: boolean, message?: string }>}
    */
-  openHomeVisitPdf: async (filePath) => {
+  openHomeVisitPdf: async (filePath, customFolderPath = '') => {
     try {
-      return await ipcRenderer.invoke('home-visit:open-pdf', String(filePath ?? ''));
+      return await ipcRenderer.invoke('home-visit:open-pdf', String(filePath ?? ''), String(customFolderPath ?? ''));
     } catch (_) {
       return { success: false, message: 'PDFを開けませんでした。' };
     }
   },
 
   /**
-   * 現在の連携PDFフォルダ（ユーザー設定 > 既定）
-   * @returns {Promise<{ success: boolean, dir?: string, isCustom?: boolean, exists?: boolean, message?: string }>}
+   * 参照フォルダ選択ダイアログ
+   * @param {string} [currentPath] ダイアログの初期位置
+   * @returns {Promise<{ canceled: boolean, folderPath?: string }>}
    */
-  getHomeVisitFolder: async () => {
+  selectHomeVisitPdfFolder: async (currentPath = '') => {
     try {
-      return await ipcRenderer.invoke('home-visit:get-folder');
+      return await ipcRenderer.invoke('home-visit:select-pdf-folder', String(currentPath ?? ''));
     } catch (_) {
-      return { success: false, message: '連携PDFフォルダを取得できませんでした。' };
-    }
-  },
-
-  /** 連携PDFフォルダをダイアログで変更（キャンセル時は { success:false, canceled:true }） */
-  chooseHomeVisitFolder: async () => {
-    try {
-      return await ipcRenderer.invoke('home-visit:choose-folder');
-    } catch (_) {
-      return { success: false, message: 'フォルダを変更できませんでした。' };
-    }
-  },
-
-  /** 連携PDFフォルダを既定（ドキュメント/家屋調査報告書PDF）へ戻す */
-  resetHomeVisitFolder: async () => {
-    try {
-      return await ipcRenderer.invoke('home-visit:reset-folder');
-    } catch (_) {
-      return { success: false, message: 'フォルダ設定を初期化できませんでした。' };
+      return { canceled: true };
     }
   }
 };

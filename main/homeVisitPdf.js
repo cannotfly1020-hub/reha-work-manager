@@ -3,14 +3,14 @@
 // 既定の連携フォルダ（家屋調査アプリ reha-home-visit の最新仕様）:
 //   第1優先 <Documents>/家屋調査報告書PDF
 //   第2優先 <Documents>/RehaHomeVisitReports（旧バージョン互換フォールバック）
-// ユーザーが「連携PDFフォルダを変更」で指定した場合は userData の設定ファイルのパスを優先する
+// 参照フォルダを変更した場合（customFolderPath）は、そのフォルダのみを検索・検証対象にする
+//（パスの保存はレンダラの localStorage。PDF本体は保存しない）
 
 const fs = require('fs');
 const path = require('path');
 
 const REPORTS_DIR_NAME = '家屋調査報告書PDF';
 const LEGACY_REPORTS_DIR_NAME = 'RehaHomeVisitReports';
-const CONFIG_FILE_NAME = 'home-visit-config.json';
 
 /**
  * 最新の標準フォルダ
@@ -31,61 +31,19 @@ function getLegacyReportsDir(documentsPath) {
 }
 
 /**
- * ユーザー設定の連携PDFフォルダを読み込む（未設定・不正・読み取り失敗時は ''）
- * @param {string} userDataPath app.getPath('userData')
- * @returns {string}
- */
-function loadCustomReportsDir(userDataPath) {
-  try {
-    const raw = fs.readFileSync(path.join(userDataPath, CONFIG_FILE_NAME), 'utf8');
-    const dir = JSON.parse(raw)?.reportsDir;
-    return typeof dir === 'string' && path.isAbsolute(dir) ? dir : '';
-  } catch (_) {
-    return '';
-  }
-}
-
-/**
- * 連携PDFフォルダを保存する。空文字なら設定を削除して既定に戻す。
- * @param {string} userDataPath
- * @param {string} dir 絶対パス or ''
- * @returns {boolean}
- */
-function saveCustomReportsDir(userDataPath, dir) {
-  try {
-    const file = path.join(userDataPath, CONFIG_FILE_NAME);
-    if (!dir) {
-      if (fs.existsSync(file)) fs.unlinkSync(file);
-      return true;
-    }
-    if (!path.isAbsolute(dir)) return false;
-    fs.mkdirSync(userDataPath, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ reportsDir: dir }, null, 2), 'utf8');
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-/**
- * 実際に使う連携PDFフォルダ
- * - ユーザーがフォルダを指定している場合: そのフォルダのみ（dirs = [custom]）
- * - 未指定: 最新 `家屋調査報告書PDF` → 旧 `RehaHomeVisitReports` の順（dirs）。dir/exists は最新フォルダ側
+ * 検索・検証の対象フォルダ（優先順）を決める
+ * - customFolderPath が絶対パスで指定されている → そのフォルダのみ
+ * - 未指定 → 最新 `家屋調査報告書PDF` → 旧 `RehaHomeVisitReports`（後方互換）
  * @param {string} documentsPath app.getPath('documents')
- * @param {string} userDataPath app.getPath('userData')
- * @returns {{ dir: string, dirs: string[], isCustom: boolean, exists: boolean }}
+ * @param {string} [customFolderPath]
+ * @returns {{ dirs: string[], isCustom: boolean }}
  */
-function resolveReportsDir(documentsPath, userDataPath) {
-  const custom = loadCustomReportsDir(userDataPath);
-  const dir = custom || getReportsDir(documentsPath);
-  const dirs = custom ? [custom] : [dir, getLegacyReportsDir(documentsPath)];
-  let exists = false;
-  try {
-    exists = fs.existsSync(dir) && fs.statSync(dir).isDirectory();
-  } catch (_) {
-    exists = false;
+function resolveSearchDirs(documentsPath, customFolderPath) {
+  const custom = typeof customFolderPath === 'string' ? customFolderPath.trim() : '';
+  if (custom && path.isAbsolute(custom)) {
+    return { dirs: [custom], isCustom: true };
   }
-  return { dir, dirs, isCustom: Boolean(custom), exists };
+  return { dirs: [getReportsDir(documentsPath), getLegacyReportsDir(documentsPath)], isCustom: false };
 }
 
 /**
@@ -95,6 +53,21 @@ function resolveReportsDir(documentsPath, userDataPath) {
  */
 function sanitizeFileNamePart(value) {
   return String(value ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+}
+
+/** `{氏名}(様)_家屋調査報告書(_YYYYMMDD).pdf`（氏名部分をキャプチャ） */
+const NAME_PDF_PATTERN = /^(.+?)様?_家屋調査報告書(?:_\d{8})?\.pdf$/i;
+
+/**
+ * 氏名の照合用正規化（NFKC・空白・記号除去）
+ * @param {string} value
+ * @returns {string}
+ */
+function normalizeNameForMatch(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .replace(/[\s_\-・･.,、。，．()（）\[\]「」'"]/g, '')
+    .toLowerCase();
 }
 
 function isPdfName(name) {
@@ -118,7 +91,7 @@ function findPdfInDir(dir, query) {
       return { exists: false };
     }
 
-    const patientId = String(query?.patientId ?? '').trim();
+    const patientId = sanitizeFileNamePart(query?.patientId).trim();
     const patientName = String(query?.patientName ?? '').trim();
     const pdfNames = fs.readdirSync(dir).filter(isPdfName);
 
@@ -129,20 +102,15 @@ function findPdfInDir(dir, query) {
     }
 
     if (matches.length === 0 && patientName) {
-      const safe = sanitizeFileNamePart(patientName);
-      const compact = safe.replace(/[\s\u3000]+/g, '');
-      const names = [...new Set([compact, safe].filter(Boolean))];
-      const exactSet = new Set();
-      const datedPrefixes = [];
-      names.forEach((n) => {
-        exactSet.add(`${n}様_家屋調査報告書.pdf`.toLowerCase());
-        exactSet.add(`${n}_家屋調査報告書.pdf`.toLowerCase());
-        datedPrefixes.push(`${n}様_家屋調査報告書_`.toLowerCase());
-      });
-      matches = pdfNames.filter((name) => {
-        const lower = name.toLowerCase();
-        return exactSet.has(lower) || datedPrefixes.some((pre) => lower.startsWith(pre));
-      });
+      // `{氏名}様_家屋調査報告書.pdf` / `{氏名}様_家屋調査報告書_{YYYYMMDD}.pdf` / 旧 `{氏名}_家屋調査報告書.pdf`
+      // 氏名は空白（半角・全角）・記号のゆれを無視して比較する
+      const target = normalizeNameForMatch(patientName);
+      if (target) {
+        matches = pdfNames.filter((name) => {
+          const m = NAME_PDF_PATTERN.exec(name);
+          return Boolean(m) && normalizeNameForMatch(m[1]) === target;
+        });
+      }
     }
 
     let best = null;
@@ -218,12 +186,9 @@ function isAllowedPdfPath(reportsDirs, filePath) {
 module.exports = {
   REPORTS_DIR_NAME,
   LEGACY_REPORTS_DIR_NAME,
-  CONFIG_FILE_NAME,
   getReportsDir,
   getLegacyReportsDir,
-  loadCustomReportsDir,
-  saveCustomReportsDir,
-  resolveReportsDir,
+  resolveSearchDirs,
   sanitizeFileNamePart,
   findHomeVisitPdf,
   isAllowedPdfPath

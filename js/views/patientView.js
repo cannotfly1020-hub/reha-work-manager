@@ -459,21 +459,44 @@ function resetHomeVisitPdfButton() {
   pdfBtn.title = '家屋調査報告書PDFが未作成です';
 }
 
-/** 連携PDFフォルダのパス表示・「既定に戻す」ボタンの表示を更新 */
-async function refreshHomeVisitFolderLabel() {
-  const bridge = window.desktopApp || window.electronBackup;
+/** 参照フォルダ（カスタム）の保存先キー。パスのみ保存し、PDF本体は保存しない */
+const HOME_VISIT_PDF_FOLDER_KEY = 'reha-work-manager:homeVisitPdfFolder';
+
+/** @returns {string} 保存済みのカスタム参照フォルダ（未設定は ''＝初期フォルダ） */
+function getHomeVisitPdfFolder() {
+  try {
+    return String(localStorage.getItem(HOME_VISIT_PDF_FOLDER_KEY) || '').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+/** @param {string} folderPath 空文字で初期フォルダへ戻す */
+function setHomeVisitPdfFolder(folderPath) {
+  try {
+    if (folderPath) localStorage.setItem(HOME_VISIT_PDF_FOLDER_KEY, folderPath);
+    else localStorage.removeItem(HOME_VISIT_PDF_FOLDER_KEY);
+  } catch (_) {
+    // 保存不可の環境では初期フォルダのまま
+  }
+}
+
+/** 参照先の表示（フォルダ名＋フルパスのツールチップ）と「初期に戻す」ボタンの表示切替 */
+function refreshHomeVisitFolderLabel() {
   const label = document.getElementById('homeVisitFolderLabel');
   const resetBtn = document.getElementById('btnResetHomeVisitFolder');
-  if (!label || !bridge || typeof bridge.getHomeVisitFolder !== 'function') return;
-  try {
-    const res = await bridge.getHomeVisitFolder();
-    if (!res?.success) return;
-    label.textContent = `📁 ${res.dir}${res.exists ? '' : '（フォルダ未作成）'}`;
-    label.title = res.dir;
-    if (resetBtn) resetBtn.style.display = res.isCustom ? 'inline-block' : 'none';
-  } catch (_) {
-    // 表示のみのため無視
+  const custom = getHomeVisitPdfFolder();
+  if (label) {
+    if (custom) {
+      const name = custom.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || custom;
+      label.textContent = `参照先: ${name}`;
+      label.title = custom;
+    } else {
+      label.textContent = '参照先: 初期フォルダ（家屋調査報告書PDF）';
+      label.title = 'ドキュメント/家屋調査報告書PDF（旧 RehaHomeVisitReports も互換検索）';
+    }
   }
+  if (resetBtn) resetBtn.style.display = custom ? 'inline-block' : 'none';
 }
 
 /**
@@ -489,7 +512,11 @@ async function refreshHomeVisitPdfButton(patient) {
 
   let res = { exists: false };
   try {
-    res = await bridge.findHomeVisitPdf({ patientId: patient.id, patientName: patient.name });
+    res = await bridge.findHomeVisitPdf({
+      patientId: patient.id,
+      patientName: patient.name,
+      customFolderPath: getHomeVisitPdfFolder()
+    });
   } catch (_) {
     res = { exists: false };
   }
@@ -528,28 +555,28 @@ function rescanHomeVisitPdfForEditingPatient() {
   if (p) refreshHomeVisitPdfButton(p);
 }
 
-/** 「📂 連携PDFフォルダを変更」 / 「既定に戻す」 */
+/** 「📂 参照先変更」: フォルダ選択 → 保存 → 即座に再検索 / 「🔄 初期に戻す」: 保存値を削除して再検索 */
 async function changeHomeVisitFolder(reset = false) {
-  const bridge = window.desktopApp || window.electronBackup;
-  const method = reset ? 'resetHomeVisitFolder' : 'chooseHomeVisitFolder';
-  if (!bridge || typeof bridge[method] !== 'function') {
-    showToast('連携PDFフォルダの変更はデスクトップ版でのみ利用できます', 'warn');
-    return;
-  }
-  try {
-    const res = await bridge[method]();
-    if (res?.canceled) return;
-    if (!res?.success) {
-      showToast(res?.message || 'フォルダを変更できませんでした', 'error');
+  if (reset) {
+    setHomeVisitPdfFolder('');
+  } else {
+    const bridge = window.desktopApp || window.electronBackup;
+    if (!bridge || typeof bridge.selectHomeVisitPdfFolder !== 'function') {
+      showToast('参照先の変更はデスクトップ版でのみ利用できます', 'warn');
       return;
     }
-    showToast(`連携PDFフォルダ: ${res.dir}`, 'success');
-    await refreshHomeVisitFolderLabel();
-    rescanHomeVisitPdfForEditingPatient();
-  } catch (error) {
-    console.error('changeHomeVisitFolder error:', error);
-    showToast('フォルダを変更できませんでした', 'error');
+    try {
+      const res = await bridge.selectHomeVisitPdfFolder(getHomeVisitPdfFolder());
+      if (!res || res.canceled || !res.folderPath) return;
+      setHomeVisitPdfFolder(res.folderPath);
+    } catch (error) {
+      console.error('changeHomeVisitFolder error:', error);
+      showToast('フォルダを変更できませんでした', 'error');
+      return;
+    }
   }
+  refreshHomeVisitFolderLabel();
+  rescanHomeVisitPdfForEditingPatient();
 }
 
 async function openHomeVisitPdf() {
@@ -560,7 +587,7 @@ async function openHomeVisitPdf() {
     return;
   }
   try {
-    const res = await bridge.openHomeVisitPdf(currentHomeVisitPdfPath);
+    const res = await bridge.openHomeVisitPdf(currentHomeVisitPdfPath, getHomeVisitPdfFolder());
     if (!res?.success) {
       showToast(res?.message || 'PDFを開けませんでした', 'error');
     }
@@ -724,6 +751,7 @@ function openPatientModal(patientId) {
   const p = patientId ? getPatientById(patientId) : null;
   // 既存患者のみ: 家屋調査報告書PDFの有無を確認してボタン状態を更新（新規は非表示）
   resetHomeVisitPdfButton();
+  refreshHomeVisitFolderLabel();
   if (p) refreshHomeVisitPdfButton(p);
   idInput.value = p ? p.id : '';
   document.getElementById('patientFormName').value = p ? p.name : '';

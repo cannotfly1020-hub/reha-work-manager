@@ -16,9 +16,7 @@ const {
   LEGACY_REPORTS_DIR_NAME,
   getReportsDir,
   getLegacyReportsDir,
-  loadCustomReportsDir,
-  saveCustomReportsDir,
-  resolveReportsDir,
+  resolveSearchDirs,
   sanitizeFileNamePart,
   findHomeVisitPdf,
   isAllowedPdfPath
@@ -130,7 +128,7 @@ describe('formatHomeVisitPdfDate', () => {
   });
 });
 
-describe('氏名＋様の表記・連携フォルダ設定', () => {
+describe('氏名＋様の表記・氏名照合', () => {
   test('{氏名}様_家屋調査報告書.pdf を氏名（空白除去）で検出できる', () => {
     fs.mkdirSync(reportsDir, { recursive: true });
     touch('田中太郎様_家屋調査報告書.pdf');
@@ -145,39 +143,11 @@ describe('氏名＋様の表記・連携フォルダ設定', () => {
     assert.equal(findHomeVisitPdf(reportsDir, { patientId: 'P001', patientName: '' }).exists, true);
   });
 
-  test('連携フォルダ: 未設定なら既定（最新→旧の2フォルダ）、設定後はそのフォルダのみ', () => {
-    const userData = path.join(tmpRoot, 'userData');
-    const def = resolveReportsDir(tmpRoot, userData);
-    assert.equal(def.dir, getReportsDir(tmpRoot));
-    assert.equal(def.isCustom, false);
-    assert.deepEqual(def.dirs, [getReportsDir(tmpRoot), getLegacyReportsDir(tmpRoot)]);
-
-    const shared = path.join(tmpRoot, 'shared');
-    fs.mkdirSync(shared, { recursive: true });
-    assert.equal(saveCustomReportsDir(userData, shared), true);
-    assert.equal(loadCustomReportsDir(userData), shared);
-    const custom = resolveReportsDir(tmpRoot, userData);
-    assert.equal(custom.dir, shared);
-    assert.equal(custom.isCustom, true);
-    assert.equal(custom.exists, true);
-    assert.deepEqual(custom.dirs, [shared]);
-
-    fs.writeFileSync(path.join(shared, 'P009_x.pdf'), '%PDF');
-    assert.equal(findHomeVisitPdf(custom.dir, { patientId: 'P009' }).exists, true);
-    assert.equal(isAllowedPdfPath(custom.dir, path.join(shared, 'P009_x.pdf')), true);
-    assert.equal(isAllowedPdfPath(getReportsDir(tmpRoot), path.join(shared, 'P009_x.pdf')), false);
-
-    assert.equal(saveCustomReportsDir(userData, ''), true);
-    assert.equal(resolveReportsDir(tmpRoot, userData).isCustom, false);
-  });
-
-  test('連携フォルダ: 相対パス・壊れた設定ファイルは無視して既定に戻る', () => {
-    const userData = path.join(tmpRoot, 'userData2');
-    assert.equal(saveCustomReportsDir(userData, 'relative/dir'), false);
-    fs.mkdirSync(userData, { recursive: true });
-    fs.writeFileSync(path.join(userData, 'home-visit-config.json'), '{broken');
-    assert.equal(loadCustomReportsDir(userData), '');
-    assert.equal(resolveReportsDir(tmpRoot, userData).isCustom, false);
+  test('記号・空白ゆれを許容して氏名照合（・ _ 全角空白）', () => {
+    fs.mkdirSync(reportsDir, { recursive: true });
+    touch('田中太郎_家屋調査報告書.pdf');
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: '', patientName: '田中・太 郎' }).exists, true);
+    assert.equal(findHomeVisitPdf(reportsDir, { patientId: '', patientName: '田中次郎' }).exists, false);
   });
 });
 
@@ -274,5 +244,51 @@ describe('最新仕様（家屋調査報告書PDF フォルダ・新命名規則
     }
     // 空の許可リスト
     assert.equal(isAllowedPdfPath([], latestPdf), false);
+  });
+});
+
+describe('参照フォルダ（customFolderPath）', () => {
+  test('resolveSearchDirs: 未指定は 最新→旧 の2フォルダ、絶対パス指定はそのフォルダのみ', () => {
+    const def = resolveSearchDirs(tmpRoot);
+    assert.deepEqual(def.dirs, [getReportsDir(tmpRoot), getLegacyReportsDir(tmpRoot)]);
+    assert.equal(def.isCustom, false);
+    assert.deepEqual(resolveSearchDirs(tmpRoot, '').dirs, def.dirs);
+    assert.deepEqual(resolveSearchDirs(tmpRoot, 'relative/dir').dirs, def.dirs);
+
+    const shared = path.join(tmpRoot, 'shared');
+    const custom = resolveSearchDirs(tmpRoot, shared);
+    assert.deepEqual(custom.dirs, [shared]);
+    assert.equal(custom.isCustom, true);
+  });
+
+  test('指定時はそのフォルダ内のPDFのみ検索（初期・旧フォルダのPDFは対象外）、検証もそのフォルダのみ許可', () => {
+    const shared = path.join(tmpRoot, 'hospital-share');
+    fs.mkdirSync(shared, { recursive: true });
+    fs.mkdirSync(reportsDir, { recursive: true });
+    const legacyDir = getLegacyReportsDir(tmpRoot);
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(path.join(reportsDir, 'P001_田中太郎様_家屋調査報告書.pdf'), '%PDF');
+    fs.writeFileSync(path.join(legacyDir, 'P002_旧.pdf'), '%PDF');
+    const sharedPdf = path.join(shared, 'P003_共有様_家屋調査報告書.pdf');
+    fs.writeFileSync(sharedPdf, '%PDF');
+
+    const { dirs } = resolveSearchDirs(tmpRoot, shared);
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P003' }).filePath, sharedPdf);
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P001', patientName: '田中太郎' }).exists, false);
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P002' }).exists, false);
+
+    assert.equal(isAllowedPdfPath(dirs, sharedPdf), true);
+    // フォルダ外（初期・旧フォルダ）のPDFは拒否
+    assert.equal(isAllowedPdfPath(dirs, path.join(reportsDir, 'P001_田中太郎様_家屋調査報告書.pdf')), false);
+    assert.equal(isAllowedPdfPath(dirs, path.join(legacyDir, 'P002_旧.pdf')), false);
+    // .. による脱出
+    assert.equal(isAllowedPdfPath(dirs, path.join(shared, '..', 'RehaHomeVisitReports', 'P002_旧.pdf')), false);
+  });
+
+  test('指定フォルダが存在しない場合は未検出（初期フォルダへ勝手にフォールバックしない）', () => {
+    fs.mkdirSync(reportsDir, { recursive: true });
+    fs.writeFileSync(path.join(reportsDir, 'P001_x.pdf'), '%PDF');
+    const { dirs } = resolveSearchDirs(tmpRoot, path.join(tmpRoot, 'offline-share'));
+    assert.equal(findHomeVisitPdf(dirs, { patientId: 'P001' }).exists, false);
   });
 });
