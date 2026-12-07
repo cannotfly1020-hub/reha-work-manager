@@ -45,6 +45,35 @@ describe('buildHomeVisitUrl', () => {
   });
 });
 
+describe('buildHomeVisitUrl autoPrint（現場調査票の自動印刷）', () => {
+  const payload = buildHomeVisitPayload({ id: 'A-001', name: '田中 太郎', careInsuranceType: 'CARE' }, '山田 花子');
+
+  test("autoPrint: 'fieldSheet' で末尾に &autoPrint=fieldSheet が付く（他クエリは従来どおり）", () => {
+    const base = buildHomeVisitUrl(payload);
+    const url = buildHomeVisitUrl(payload, { autoPrint: 'fieldSheet' });
+    assert.ok(url.endsWith('&autoPrint=fieldSheet'));
+    assert.equal(url, `${base}&autoPrint=fieldSheet`);
+    const params = new URL(url).searchParams;
+    assert.equal(params.get('autoPrint'), 'fieldSheet');
+    HOME_VISIT_QUERY_KEYS.forEach((k) => assert.equal(params.get(k), payload[k]));
+  });
+
+  test('未指定・空オプション・未知の値では従来URLのまま（autoPrint なし）', () => {
+    const base = buildHomeVisitUrl(payload);
+    assert.ok(!base.includes('autoPrint'));
+    assert.equal(buildHomeVisitUrl(payload, {}), base);
+    assert.equal(buildHomeVisitUrl(payload, undefined), base);
+    assert.equal(buildHomeVisitUrl(payload, null), base);
+    assert.equal(buildHomeVisitUrl(payload, { autoPrint: 'unknown' }), base);
+  });
+
+  test('main.js の検証条件（プロトコル reha-home-visit: / ホスト open）を autoPrint 付きURLも満たす', () => {
+    const parsed = new URL(buildHomeVisitUrl(payload, { autoPrint: 'fieldSheet' }));
+    assert.equal(parsed.protocol, 'reha-home-visit:');
+    assert.equal(parsed.hostname, 'open');
+  });
+});
+
 describe('pickMainTherapistId', () => {
   test('最多単位のセラピストを返し、消炎・透析・NONE は除外', () => {
     const slots = [

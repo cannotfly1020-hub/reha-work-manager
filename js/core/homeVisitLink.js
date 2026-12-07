@@ -35,17 +35,25 @@ export function buildHomeVisitPayload(patient, therapistName = '') {
   };
 }
 
+/** autoPrint に指定できる値（家屋調査アプリ側が起動直後に自動印刷する帳票） */
+export const HOME_VISIT_AUTO_PRINT_VALUES = Object.freeze(['fieldSheet']);
+
 /**
  * ペイロードを URL エンコードしてカスタムURLを生成
  * @param {Record<string, string>} payload
+ * @param {{ autoPrint?: 'fieldSheet' }} [options] autoPrint 指定時のみ末尾に &autoPrint=... を付与（未指定は従来URL）
  * @returns {string}
  */
-export function buildHomeVisitUrl(payload) {
+export function buildHomeVisitUrl(payload, options = {}) {
   const data = payload || {};
   const query = HOME_VISIT_QUERY_KEYS
     .map((key) => `${key}=${encodeURIComponent(String(data[key] ?? ''))}`)
     .join('&');
-  return `${HOME_VISIT_URL_BASE}?${query}`;
+  const autoPrint = options?.autoPrint;
+  const suffix = HOME_VISIT_AUTO_PRINT_VALUES.includes(autoPrint)
+    ? `&autoPrint=${encodeURIComponent(autoPrint)}`
+    : '';
+  return `${HOME_VISIT_URL_BASE}?${query}${suffix}`;
 }
 
 /**

@@ -339,6 +339,7 @@ export function renderPatientView() {
           <div style="display:flex; flex-direction:column; gap:3px; align-items:stretch;">
             <button class="btn-edit-patient" data-id="${p.id}" style="padding:2px 6px; font-size:0.72rem; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer;">編集</button>
             <button class="btn-home-visit-report" data-id="${p.id}" title="家屋調査報告書を作成（reha-home-visit を起動）" style="padding:2px 6px; font-size:0.68rem; border:1px solid #99f6e4; background:#f0fdfa; color:#0f766e; border-radius:4px; cursor:pointer; white-space:nowrap;">🏠 家屋調査</button>
+            <button class="btn-home-visit-field-sheet" data-id="${p.id}" title="家屋調査アプリを起動して手書き用の現場調査票を印刷" style="padding:2px 6px; font-size:0.68rem; border:1px solid #fcd34d; background:#fffbeb; color:#b45309; border-radius:4px; cursor:pointer; white-space:nowrap;">📋 現場調査票</button>
           </div>
         </td>
       </tr>`;
@@ -352,6 +353,9 @@ export function renderPatientView() {
   });
   container.querySelectorAll('.btn-home-visit-report').forEach((btn) => {
     btn.addEventListener('click', () => launchHomeVisitReport(btn.dataset.id));
+  });
+  container.querySelectorAll('.btn-home-visit-field-sheet').forEach((btn) => {
+    btn.addEventListener('click', () => launchHomeVisitReport(btn.dataset.id, { autoPrint: 'fieldSheet' }));
   });
 }
 
@@ -384,10 +388,11 @@ function resolveHomeVisitTherapistName(patient) {
 }
 
 /**
- * 「家屋調査報告書を作成」: 患者情報を URL エンコードして reha-home-visit を起動する
+ * 「家屋調査報告書を作成」「現場調査票」: 患者情報を URL エンコードして reha-home-visit を起動する
  * @param {string} patientId
+ * @param {{ autoPrint?: 'fieldSheet' }} [options] autoPrint: 'fieldSheet' で手書き用現場調査票を自動印刷
  */
-async function launchHomeVisitReport(patientId) {
+async function launchHomeVisitReport(patientId, options = {}) {
   const patient = patientId ? getPatientById(patientId) : null;
   if (!patient) {
     showToast('患者情報が見つかりません', 'error');
@@ -395,7 +400,7 @@ async function launchHomeVisitReport(patientId) {
   }
 
   const payload = buildHomeVisitPayload(patient, resolveHomeVisitTherapistName(patient));
-  const url = buildHomeVisitUrl(payload);
+  const url = buildHomeVisitUrl(payload, options);
 
   try {
     const bridge = window.desktopApp || window.electronBackup;
@@ -409,7 +414,12 @@ async function launchHomeVisitReport(patientId) {
       // ブラウザ実行時のフォールバック（OSに登録済みのカスタムURLスキームへ遷移）
       window.location.href = url;
     }
-    showToast(`家屋調査報告書アプリを起動します（${patient.name}）`, 'success');
+    showToast(
+      options?.autoPrint === 'fieldSheet'
+        ? `家屋調査アプリを起動して現場調査票を印刷します（${patient.name}）`
+        : `家屋調査報告書アプリを起動します（${patient.name}）`,
+      'success'
+    );
   } catch (error) {
     console.error('launchHomeVisitReport error:', error);
     showToast(HOME_VISIT_NOT_LAUNCHED_MESSAGE, 'error');
@@ -574,6 +584,9 @@ function setupPatientModalListeners() {
     if (editingPatientId) launchHomeVisitReport(editingPatientId);
   });
   document.getElementById('btnOpenHomeVisitPdf')?.addEventListener('click', openHomeVisitPdf);
+  document.getElementById('btnPrintHomeVisitFieldSheet')?.addEventListener('click', () => {
+    if (editingPatientId) launchHomeVisitReport(editingPatientId, { autoPrint: 'fieldSheet' });
+  });
   document.getElementById('btnRefreshHomeVisitPdf')?.addEventListener('click', rescanHomeVisitPdfForEditingPatient);
   document.getElementById('btnChangeHomeVisitFolder')?.addEventListener('click', () => changeHomeVisitFolder(false));
   document.getElementById('btnResetHomeVisitFolder')?.addEventListener('click', () => changeHomeVisitFolder(true));
