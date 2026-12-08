@@ -143,7 +143,9 @@ reha-work-manager/
 |------|------------------|---------------------|
 | `main.js` | Electron メインプロセス。ウィンドウ生成・プロトコル・メニュー | `BrowserWindow` |
 | `preload.js` | Renderer へ安全に IPC API を公開 | `desktopApp`, `electronBackup` |
-| `main/backupIpc.js` | 日次バックアップファイル書込、共有フォルダ選択/読込/書込 IPC | `save-daily-backup-file`, `load/save-shared-master` |
+| `main/backupIpc.js` | 日次バックアップ書込、バックアップ／共有フォルダ選択・読込・書込 IPC | `save-daily-backup-file`, `select/get/reset-backup-folder`, `load/save-shared-master` |
+| `main/backupFolderConfig.js` | 日次バックアップ保存先の解決（既定 Documents 配下／`userData/reha_backup_folder_config.json`） | `resolveBackupDirectory`, `ensureBackupDirectory` |
+| `main/homeVisitPdf.js` | 家屋調査PDF検索・パス検証（標準／旧フォルダ・customFolderPath） | `findHomeVisitPdf`, `resolveSearchDirs`, `isAllowedPdfPath` |
 | `package.json` | npm 名・version・scripts・electron-builder 設定 | `com.reha.workmanager` |
 | `index.html` | 全画面 DOM・ナビタブ・全モーダル骨格・CSS/JS 読込 | `#viewSchedule` 等 |
 | `js/app.js` | アプリ司令塔。起動・タブ・共有同期・施設ナビ表示制御 | `pullSharedMasterToLocal`, `pushLocalDumpToSharedMaster`, `applyFacilityNavigationFeatures` |
@@ -187,7 +189,7 @@ reha-work-manager/
 
 | パス | 永続キー | 役割 |
 |------|----------|------|
-| `js/store/patientStore.js` | `reha_patients_master` | 患者CRUD・`planStatus`・退院/終了判定 |
+| `js/store/patientStore.js` | `reha_patients_master` | 患者CRUD・`planStatus`・`mainTherapistId`（主担当）・退院/終了判定 |
 | `js/store/scheduleStore.js` | `reha_schedule_YYYY-MM-DD` | コマ・`analgesia`・`dialysis`・月次集計 |
 | `js/store/therapistStore.js` | `reha_therapists_master` | スタッフ・稼働・昼休み |
 | `js/store/assistantStore.js` | `reha_assistant_settings` | 助手氏名 |
@@ -208,9 +210,9 @@ reha-work-manager/
 | `js/views/scheduleView.js` | 本日時間割画面の初期化・配線（子モジュール呼び出し） |
 | `js/views/appointmentCalendarView.js` | 外来予約カレンダー画面の初期化・配線 |
 | `js/views/monthlyView.js` | 月間単位・収益画面の初期化・配線 |
-| `js/views/patientView.js` | 患者台帳 CRUD・計画フェーズ表示・患者モーダル |
+| `js/views/patientView.js` | 患者台帳 CRUD・主担当選択・計画フェーズ表示・家屋調査起動／PDF閲覧（患者モーダル） |
 | `js/views/loanView.js` | 物品貸出画面 |
-| `js/views/exportView.js` | Excel出力・バックアップ／復元・共有フォルダ操作 UI |
+| `js/views/exportView.js` | Excel出力・手動バックアップ／復元・アーカイブ表示（フォルダ設定は施設設定へ集約） |
 | `js/views/auditLogView.js` | 監査ログタイムライン表示 |
 
 #### `views/schedule/`
@@ -245,7 +247,7 @@ reha-work-manager/
 | パス | 役割 |
 |------|------|
 | `js/views/modals/slotModal.js` | 個別リハコマ編集（計画書・装具。透析チェックは非表示） |
-| `js/views/modals/staffModal.js` | スタッフ・施設/外来時間・助手・**施設プロファイル切替** |
+| `js/views/modals/staffModal.js` | スタッフ・施設/外来時間・助手・**施設プロファイル切替**・システム外部フォルダ連携UIの入口 |
 | `js/views/modals/analgesiaModal.js` | 消炎鎮痛並行レーン登録 |
 | `js/views/modals/dialysisModal.js` | 透析運動並行レーン登録（施設B） |
 | `js/views/modals/appointmentModal.js` | 外来予約の作成・編集 |
@@ -289,7 +291,10 @@ reha-work-manager/
 | `js/backup/backupService.js` | 手動バックアップ・年度確定・JSON復元・`createSystemDump` 統括 |
 | `js/backup/localFileBackup.js` | Electron 日次自動バックアップ UI ヘルパ（フォルダ開く等） |
 | `js/ui/toast.js` | 画面共通トースト `showToast` |
-| `js/ui/sharedFolderUi.js` | 共有フォルダ状態ランプ／Excel画面の選択・変更 UI |
+| `js/ui/sharedFolderUi.js` | 共有フォルダ状態ランプ／選択・開く操作（設定UIは施設設定タブへ誘導） |
+| `js/ui/systemFolderSettingsUi.js` | 施設設定タブ「システム・外部フォルダ連携」3フォルダの表示・即時保存 | 共有／日次バックアップ／家屋調査PDF参照 |
+| `js/core/homeVisitLink.js` | 家屋調査 URL 組み立て・明示主担当解決 | `buildHomeVisitUrl`, `resolveExplicitTherapistId` |
+| `js/core/homeVisitPdfFolderSettings.js` | 家屋調査PDF参照フォルダ（`localStorage` キーのみ） | `reha-work-manager:homeVisitPdfFolder` |
 | `js/vendor/xlsx.bundle.js` | SheetJS バンドル（Excel生成ランタイム） |
 | `js/fy2026_annual_historical_score_data.js` | 2026年1〜9月点数票確定値データ本体 |
 | `js/annualScoreHistorical2026.js` | 上記データのエイリアス re-export |
@@ -470,12 +475,13 @@ flowchart TB
 | `id`, `name`, `nameKana` | 識別 |
 | `category` | `INPATIENT` / `OUTPATIENT` |
 | `diseaseType` | `LOCOMOTIVE` / `CEREBROVASCULAR` / `DISUSE` / `ANALGESIA` |
-| `careInsuranceType` | `NONE` / `SUPPORT` / `CARE` |
-| `onsetDate` / `admissionDate` / `earlyBonusStartDate` | 起算 |
+| `careInsuranceType` | `NONE` / `SUPPORT` / `CARE` / `APPLYING`（介護保険 申請中） |
+| `onsetDate` / `admissionDate` / `priorAdmissionDate` / `earlyBonusStartDate` | 起算（早期加算は `priorAdmissionDate \|\| admissionDate`） |
 | `planStatus` | 台帳有効値: `NOT_YET` / `PLAN_1_FOLLOW` / `PLAN_2_FOLLOW` |
 | `exitDate` 等 | 終了・退院 |
 | `force13Limit` | 強制月13単位 |
 | `defaultUnits` | 配置既定単位 |
+| `mainTherapistId` | **主担当セラピストID**（`upsertPatient` で正式保存。旧キー `assignedTherapistId` / `primaryTherapistId` / `therapistId` は読取時に補完し1キーへ正規化）。家屋調査連携の `therapistName` は台帳に明示設定された主担当のみ送信（未設定は空文字。スケジュール最多単位からの自動推定はしない） |
 
 ### 4.5 Electron 共有マスター同期
 
@@ -483,10 +489,13 @@ flowchart TB
 
 | 種別 | パス |
 |------|------|
-| 日次バックアップ | `%USERPROFILE%\Documents\リハ業務管理_自動バックアップ\reha_backup_YYYY-MM-DD.json`（14日ローテ） |
+| 日次バックアップ（既定） | `%USERPROFILE%\Documents\リハ業務管理_自動バックアップ\reha_backup_YYYY-MM-DD.json`（14日ローテ） |
+| 日次バックアップ設定 | Electron `userData` / `reha_backup_folder_config.json` → `{ directoryPath }`（未設定時は上記既定） |
 | 共有マスター | **ユーザーが選択した共有フォルダ** / `reha_shared_master.json` |
 | 共有設定 | Electron `userData` / `reha_shared_folder_config.json` → `{ sharedFolderPath }` |
+| 家屋調査PDF参照 | 既定 `Documents/家屋調査報告書PDF`（旧 `RehaHomeVisitReports` はフォールバック）。カスタムは `localStorage['reha-work-manager:homeVisitPdfFolder']`（パスのみ。PDF本体は保存しない） |
 
+> **設定UIの正本:** 上記3フォルダ（共有／日次バックアップ／家屋調査PDF参照）は **⚙ 施設環境・スタッフ設定 → 🏥 施設・時間帯 → 🗂 システム・外部フォルダ連携設定** に集約（選択時即時保存）。Excel出力画面は案内のみ。  
 > 運用例として `\\192.168.3.240\共有フォルダ2` 等を指定する。**コードに固定UNCは埋め込んでいない**（ダイアログ選択制）。
 
 #### dump 構造（概念）
@@ -783,15 +792,16 @@ flowchart LR
 
 1. **多施設はフラグ切替のみ** — 患者・スケジュールは施設間で同一キー。別病院データを同居させると混線する。
 2. **施設切替はフルリロード依存** — WindowsでLSフラッシュ遅延の可能性があるため検証・sessionバックアップ・cache-bustを実装済みだが、根本は「施設＝データ空間」ではない。
-3. **自動テストほぼ無し** — 報酬ライフサイクル変更は手動回帰必須。
+3. **自動ユニットテストは整備済み** — `npm test` で **188件**（診療報酬計算・算定期限・維持期減算・家屋調査連携・患者主担当・バックアップ設定等）。改定時は該当テストの追加／更新を優先し、UI・帳票の目視確認は補助とする。
 4. **廃用標準日数はコード上120日** — ドキュメント口頭の180と不一致に注意。
 5. **共有マスターpullはローカル `reha_` を一掃して上書き** — オフライン編集の衝突解決は「後勝ち」。
 6. **透析の旧スロットチェックと新レーンが併存し得る** — 帳票は両方読む互換あり。新規はレーン一本化。
 
 ### 8.2 運用注意
 
-- 共有フォルダは **Excel出力画面**で設定（ヘッダーは状態ランプのみ）。
-- 日次バックアップは Electron 起動時のみドキュメントへ自動。
+- 共有マスター／日次バックアップ保存先／家屋調査PDF参照フォルダの設定は **⚙ 施設環境・スタッフ設定 → 施設・時間帯 → 🗂 システム・外部フォルダ連携設定**（ヘッダーランプは状態表示＋同設定への誘導）。
+- 日次バックアップは Electron 起動時などに自動（保存先未設定時は `ドキュメント\リハ業務管理_自動バックアップ`、カスタム時は `reha_backup_folder_config.json`）。
+- 家屋調査起動URLの `therapistName` は台帳 `mainTherapistId`（明示主担当）があるときのみ付与。未設定は空文字（最多実施単位からの自動推定なし）。
 - 伊藤内科に戻すと透析列・装具UIは消えるが、**過去に書いた dialysis / orthotics データはストレージに残る**。
 - 要支援患者を計画2へ手動固定しない（推奨エンジンは計画1固定。台帳 `PLAN_2_FOLLOW` は強制上書き可能だが法令上不適切）。
 
@@ -803,9 +813,10 @@ flowchart LR
 - [ ] `uketsukeWriter` の施設フラグ分岐と空シートガード
 - [ ] `applyFacilityNavigationFeatures` とスタッフ設定セレクト文言の整合
 - [ ] 共有pull除外キー一覧の維持
-- [ ] Electron `Documents\リハ業務管理_自動バックアップ` 書込権限
+- [ ] Electron バックアップ書込権限（既定 Documents 配下、または施設設定で選んだカスタム先）
 - [ ] 施設切替: DevTools で `[facilityConfig] setFacilityProfile SUCCESS` と boot snapshot 一致確認
 - [ ] 印刷: A4横1ページ幅（個別Excelは fitHeight 0 許容のシートあり）
+- [ ] 改定・連携変更後は `npm test`（188件）が通ること
 
 ### 8.4 変更時の推奨テストシナリオ（手動）
 
@@ -834,6 +845,7 @@ flowchart LR
 |------|------|
 | 2026-11-06 | 初版。多施設・透析レーン・装具・共有同期・報酬ライフサイクルをコード走査に基づき統合 |
 | 2026-11-06 | §2を全ファイル個別責務表に拡張（css / views分割 / excel全sheet / print全件 / backup・ui・履歴データ） |
+| 2026-12-08 | 実装同期（最小更新）: 自動テスト188件、フォルダ設定の施設タブ集約、患者 `mainTherapistId`／家屋調査明示主担当のみ送信 |
 
 ---
 
