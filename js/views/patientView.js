@@ -8,10 +8,11 @@ import {
   getPatientById, upsertPatient, deletePatient, searchPatients,
   PATIENT_STATUS, evaluatePatientStatus, shouldOfferPlanStatusReset
 } from '../store/patientStore.js';
-import { getTherapistById } from '../store/therapistStore.js';
+import { getTherapistById, getAllTherapists, THERAPIST_STATUS } from '../store/therapistStore.js';
 import {
   buildHomeVisitPayload, buildHomeVisitUrl, resolveExplicitTherapistId, formatHomeVisitPdfDate
 } from '../core/homeVisitLink.js';
+import { getHomeVisitPdfFolder } from '../core/homeVisitPdfFolderSettings.js';
 import { showToast } from '../ui/toast.js';
 import { printInpatientDeadlineA6 } from '../print/inpatientDeadlineA6Print.js';
 
@@ -443,46 +444,6 @@ function resetHomeVisitPdfButton() {
   pdfBtn.title = '家屋調査報告書PDFが未作成です';
 }
 
-/** 参照フォルダ（カスタム）の保存先キー。パスのみ保存し、PDF本体は保存しない */
-const HOME_VISIT_PDF_FOLDER_KEY = 'reha-work-manager:homeVisitPdfFolder';
-
-/** @returns {string} 保存済みのカスタム参照フォルダ（未設定は ''＝初期フォルダ） */
-function getHomeVisitPdfFolder() {
-  try {
-    return String(localStorage.getItem(HOME_VISIT_PDF_FOLDER_KEY) || '').trim();
-  } catch (_) {
-    return '';
-  }
-}
-
-/** @param {string} folderPath 空文字で初期フォルダへ戻す */
-function setHomeVisitPdfFolder(folderPath) {
-  try {
-    if (folderPath) localStorage.setItem(HOME_VISIT_PDF_FOLDER_KEY, folderPath);
-    else localStorage.removeItem(HOME_VISIT_PDF_FOLDER_KEY);
-  } catch (_) {
-    // 保存不可の環境では初期フォルダのまま
-  }
-}
-
-/** 参照先の表示（フォルダ名＋フルパスのツールチップ）と「初期に戻す」ボタンの表示切替 */
-function refreshHomeVisitFolderLabel() {
-  const label = document.getElementById('homeVisitFolderLabel');
-  const resetBtn = document.getElementById('btnResetHomeVisitFolder');
-  const custom = getHomeVisitPdfFolder();
-  if (label) {
-    if (custom) {
-      const name = custom.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || custom;
-      label.textContent = `参照先: ${name}`;
-      label.title = custom;
-    } else {
-      label.textContent = '参照先: 初期フォルダ（家屋調査報告書PDF）';
-      label.title = 'ドキュメント/家屋調査報告書PDF（旧 RehaHomeVisitReports も互換検索）';
-    }
-  }
-  if (resetBtn) resetBtn.style.display = custom ? 'inline-block' : 'none';
-}
-
 /**
  * 連携PDFフォルダ内の家屋調査PDFの有無を確認して表示へ反映
  * （{patientId}_ で始まる .pdf、または {氏名}様_家屋調査報告書.pdf）
@@ -492,7 +453,6 @@ function refreshHomeVisitFolderLabel() {
 async function refreshHomeVisitPdfButton(patient) {
   const bridge = window.desktopApp || window.electronBackup;
   if (!bridge || typeof bridge.findHomeVisitPdf !== 'function') return;
-  refreshHomeVisitFolderLabel();
 
   let res = { exists: false };
   try {
@@ -539,30 +499,6 @@ function rescanHomeVisitPdfForEditingPatient() {
   if (p) refreshHomeVisitPdfButton(p);
 }
 
-/** 「📂 参照先変更」: フォルダ選択 → 保存 → 即座に再検索 / 「🔄 初期に戻す」: 保存値を削除して再検索 */
-async function changeHomeVisitFolder(reset = false) {
-  if (reset) {
-    setHomeVisitPdfFolder('');
-  } else {
-    const bridge = window.desktopApp || window.electronBackup;
-    if (!bridge || typeof bridge.selectHomeVisitPdfFolder !== 'function') {
-      showToast('参照先の変更はデスクトップ版でのみ利用できます', 'warn');
-      return;
-    }
-    try {
-      const res = await bridge.selectHomeVisitPdfFolder(getHomeVisitPdfFolder());
-      if (!res || res.canceled || !res.folderPath) return;
-      setHomeVisitPdfFolder(res.folderPath);
-    } catch (error) {
-      console.error('changeHomeVisitFolder error:', error);
-      showToast('フォルダを変更できませんでした', 'error');
-      return;
-    }
-  }
-  refreshHomeVisitFolderLabel();
-  rescanHomeVisitPdfForEditingPatient();
-}
-
 async function openHomeVisitPdf() {
   if (!currentHomeVisitPdfPath) return;
   const bridge = window.desktopApp || window.electronBackup;
@@ -599,8 +535,6 @@ function setupPatientModalListeners() {
     if (editingPatientId) launchHomeVisitReport(editingPatientId, { autoPrint: 'fieldSheet' });
   });
   document.getElementById('btnRefreshHomeVisitPdf')?.addEventListener('click', rescanHomeVisitPdfForEditingPatient);
-  document.getElementById('btnChangeHomeVisitFolder')?.addEventListener('click', () => changeHomeVisitFolder(false));
-  document.getElementById('btnResetHomeVisitFolder')?.addEventListener('click', () => changeHomeVisitFolder(true));
   // 家屋調査アプリで保存後にこのウィンドウへ戻ったとき、自動で再検索する
   window.addEventListener('focus', rescanHomeVisitPdfForEditingPatient);
 
@@ -680,7 +614,8 @@ function setupPatientModalListeners() {
       exitDate,
       force13Limit: document.getElementById('patientFormForce13').checked,
       defaultUnits: document.getElementById('patientFormDefaultUnits')?.value || 3,
-      notes: document.getElementById('patientFormNotes').value
+      notes: document.getElementById('patientFormNotes').value,
+      mainTherapistId: document.getElementById('patientFormMainTherapistId')?.value || ''
     };
 
     // 既存患者で起算日・疾患区分が変わった場合: 総合実施計画書の算定状態を未算定（評価1初回）へリセットするか確認
@@ -718,6 +653,37 @@ function syncStatusSelectStyle(selectEl) {
   selectEl.style.color = isDisc ? '#64748b' : '#15803d';
 }
 
+
+/**
+ * 担当セラピスト（主担当）セレクトをスタッフマスタから構築
+ * 稼働中を列挙し、保存済みIDが休職・退職でも選択肢に残す
+ * @param {string} selectedId
+ */
+function fillMainTherapistSelect(selectedId = '') {
+  const select = document.getElementById('patientFormMainTherapistId');
+  if (!select) return;
+  const wanted = String(selectedId || '').trim();
+  const all = getAllTherapists();
+  const active = all.filter((t) => t.status === THERAPIST_STATUS.ACTIVE);
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const options = [{ id: '', label: '未設定' }];
+  active.forEach((t) => {
+    options.push({ id: t.id, label: `${t.name || t.id}${t.role ? `（${t.role}）` : ''}` });
+  });
+  if (wanted && !options.some((o) => o.id === wanted)) {
+    const t = byId.get(wanted);
+    const statusLabel = t?.status && t.status !== THERAPIST_STATUS.ACTIVE ? `・${t.status}` : '・マスタ外';
+    options.push({
+      id: wanted,
+      label: `${t?.name || wanted}（非稼働${statusLabel}）`
+    });
+  }
+  select.innerHTML = options
+    .map((o) => `<option value="${o.id}">${o.label}</option>`)
+    .join('');
+  select.value = options.some((o) => o.id === wanted) ? wanted : '';
+}
+
 function openPatientModal(patientId) {
   editingPatientId = patientId;
   const modal = document.getElementById('modalPatientEdit');
@@ -735,7 +701,6 @@ function openPatientModal(patientId) {
   const p = patientId ? getPatientById(patientId) : null;
   // 既存患者のみ: 家屋調査報告書PDFの有無を確認してボタン状態を更新（新規は非表示）
   resetHomeVisitPdfButton();
-  refreshHomeVisitFolderLabel();
   if (p) refreshHomeVisitPdfButton(p);
   idInput.value = p ? p.id : '';
   document.getElementById('patientFormName').value = p ? p.name : '';
@@ -784,6 +749,7 @@ function openPatientModal(patientId) {
     );
   }
   document.getElementById('patientFormNotes').value = p ? (p.notes || '') : '';
+  fillMainTherapistSelect(p ? (p.mainTherapistId || '') : '');
 
   updatePlan2GuidePreview();
   modal.classList.add('active');

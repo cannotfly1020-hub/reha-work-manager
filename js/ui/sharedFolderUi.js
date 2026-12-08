@@ -222,12 +222,15 @@ export function initSharedFolderUi() {
     handleOpenSharedFolder();
   });
 
-  // ヘッダーランプをクリックしたら Excel 画面へ誘導（設定操作は一本化）
+  // ヘッダーランプをクリックしたら施設設定（フォルダ連携）へ誘導
   const lamp = document.getElementById('sharedFolderHeaderBadge');
   lamp?.addEventListener('click', () => {
-    const tab = document.querySelector('.nav-tab[data-target="viewExport"]');
-    if (tab) tab.click();
-    showToast('共有フォルダの設定・変更はこちらで行えます', 'info');
+    document.getElementById('btnOpenStaffSettings')?.click();
+    document.getElementById('tabBtnFacility')?.click();
+    setTimeout(() => {
+      document.getElementById('systemExternalFolderSection')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 120);
+    showToast('共有フォルダの設定・変更は施設環境設定から行えます', 'info');
   });
 
   refreshSharedFolderStatusUi().catch(() => { /* ignore */ });

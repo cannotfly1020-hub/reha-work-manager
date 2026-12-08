@@ -9,6 +9,13 @@ const fs = require('fs');
 const SHARED_MASTER_FILE = 'reha_shared_master.json';
 const SHARED_CONFIG_FILE = 'reha_shared_folder_config.json';
 
+const {
+  ensureBackupDirectory,
+  resolveBackupDirectory,
+  saveCustomBackupDirectory,
+  getDefaultBackupDirectoryPath
+} = require('./backupFolderConfig');
+
 /**
  * バックアップ専用フォルダのパスを取得・未存在時は自動生成
  * 保存先: Windowsの「ドキュメント」フォルダ内 \ リハ業務管理_自動バックアップ
@@ -20,17 +27,18 @@ function formatLocalDate(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * 日次自動バックアップ保存先（カスタム設定 > 既定 Documents/リハ業務管理_自動バックアップ）
+ * 未存在時は自動作成する
+ * @returns {string}
+ */
 function getBackupDirectoryPath() {
-  const documentsPath = app.getPath('documents');
-  const backupDir = path.join(documentsPath, 'リハ業務管理_自動バックアップ');
-  if (!fs.existsSync(backupDir)) {
-    try {
-      fs.mkdirSync(backupDir, { recursive: true });
-    } catch (e) {
-      console.error('Failed to create backup directory:', e);
-    }
-  }
-  return backupDir;
+  return ensureBackupDirectory(app.getPath('documents'), app.getPath('userData'));
+}
+
+/** @returns {{ dir: string, defaultDir: string, isCustom: boolean, exists: boolean }} */
+function getBackupDirectoryInfo() {
+  return resolveBackupDirectory(app.getPath('documents'), app.getPath('userData'));
 }
 
 /**
@@ -278,9 +286,83 @@ function setupIpcHandlers() {
     }
   });
 
-  // 3. バックアップフォルダのパス情報を取得する
+  // 3. バックアップフォルダのパス情報（互換: 文字列パスも返す）
   ipcMain.handle('get-backup-dir-path', async () => {
     return getBackupDirectoryPath();
+  });
+
+  ipcMain.handle('get-backup-folder-path', async () => {
+    try {
+      const info = getBackupDirectoryInfo();
+      return {
+        success: true,
+        path: info.dir,
+        defaultPath: info.defaultDir,
+        isCustom: info.isCustom,
+        exists: info.exists
+      };
+    } catch (error) {
+      console.error('get-backup-folder-path error:', error);
+      return { success: false, message: error.message || 'バックアップフォルダ情報を取得できませんでした。' };
+    }
+  });
+
+  ipcMain.handle('select-backup-folder', async () => {
+    try {
+      const info = getBackupDirectoryInfo();
+      const options = {
+        title: '日次自動バックアップの保存先フォルダを選択',
+        defaultPath: info.exists ? info.dir : app.getPath('documents'),
+        properties: ['openDirectory', 'createDirectory']
+      };
+      const result = await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths?.[0]) {
+        return { success: false, canceled: true, path: info.dir };
+      }
+      const selected = result.filePaths[0];
+      if (!saveCustomBackupDirectory(app.getPath('userData'), selected)) {
+        return { success: false, message: 'バックアップフォルダ設定を保存できませんでした。' };
+      }
+      const next = getBackupDirectoryInfo();
+      try {
+        if (!fs.existsSync(next.dir)) fs.mkdirSync(next.dir, { recursive: true });
+      } catch (_) { /* ignore */ }
+      return {
+        success: true,
+        canceled: false,
+        path: next.dir,
+        defaultPath: next.defaultDir,
+        isCustom: next.isCustom,
+        exists: next.exists,
+        message: `バックアップ保存先を設定しました: ${next.dir}`
+      };
+    } catch (error) {
+      console.error('select-backup-folder error:', error);
+      return { success: false, message: error.message || 'バックアップフォルダの選択に失敗しました。' };
+    }
+  });
+
+  ipcMain.handle('reset-backup-folder', async () => {
+    try {
+      if (!saveCustomBackupDirectory(app.getPath('userData'), '')) {
+        return { success: false, message: 'バックアップフォルダ設定を初期化できませんでした。' };
+      }
+      const next = getBackupDirectoryInfo();
+      try {
+        if (!fs.existsSync(next.dir)) fs.mkdirSync(next.dir, { recursive: true });
+      } catch (_) { /* ignore */ }
+      return {
+        success: true,
+        path: next.dir,
+        defaultPath: next.defaultDir,
+        isCustom: false,
+        exists: next.exists,
+        message: `バックアップ保存先を初期フォルダに戻しました: ${next.dir}`
+      };
+    } catch (error) {
+      console.error('reset-backup-folder error:', error);
+      return { success: false, message: error.message || 'バックアップフォルダ設定を初期化できませんでした。' };
+    }
   });
 
   // 4. 共有マスター読み込み
@@ -466,6 +548,7 @@ function setupIpcHandlers() {
 
 module.exports = {
   getBackupDirectoryPath,
+  getBackupDirectoryInfo,
   getSharedDataDirectoryPath,
   getSharedMasterFilePath,
   setupBackupIpc: setupIpcHandlers,

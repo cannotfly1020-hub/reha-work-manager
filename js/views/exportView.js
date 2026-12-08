@@ -12,14 +12,12 @@ import {
   setupBackupAndRestoreListeners, triggerDailyAutoBackup
 } from '../backup/backupService.js';
 import {
-  isElectronDesktop,
-  openElectronBackupFolder,
-  getElectronBackupUiState,
-  getElectronBackupFolderLabel
+  getElectronBackupUiState
 } from '../backup/localFileBackup.js';
 import { generateUketsukeWorkbook } from '../excel/uketsukeWriter.js';
 import { generateDiaryWorkbook } from '../excel/diaryWriter.js';
 import { initSharedFolderUi, refreshSharedFolderStatusUi } from '../ui/sharedFolderUi.js';
+import { setupExportFolderSettingsHint } from '../ui/systemFolderSettingsUi.js';
 
 export function initExportView() {
   const monthInput = document.getElementById('exportMonthInput');
@@ -37,7 +35,8 @@ export function initExportView() {
   btnDiary?.addEventListener('click', () => handleExportDiary(monthInput));
 
   setupBackupAndRestoreListeners();
-  setupLocalBackupFolderUi();
+  // フォルダ設定UIは施設環境設定へ集約。Excel画面は案内バーのみ。
+  setupExportFolderSettingsHint();
   initSharedFolderUi();
   refreshArchiveStatusUi();
 
@@ -46,28 +45,6 @@ export function initExportView() {
 
 /** 共有フォルダステータス再描画（外部から呼び出し可） */
 export { refreshSharedFolderStatusUi };
-
-/**
- * Electron 自動バックアップ表示＋フォルダを開くボタンのみ
- */
-function setupLocalBackupFolderUi() {
-  const btnOpen = document.getElementById('btnOpenBackupFolder');
-
-  refreshBackupFolderStatusUi();
-
-  btnOpen?.addEventListener('click', async () => {
-    if (!isElectronDesktop()) {
-      showToast('バックアップフォルダを開く機能はデスクトップアプリ版でのみ利用できます', 'warn');
-      return;
-    }
-    const result = await openElectronBackupFolder();
-    if (result.success) {
-      showToast(`📂 ${getElectronBackupFolderLabel()} を開きました`, 'success');
-    } else {
-      showToast(result.message || 'バックアップフォルダを開けませんでした', 'warn');
-    }
-  });
-}
 
 /**
  * PC自動保存ステータス表示を更新（Electron 1本化）

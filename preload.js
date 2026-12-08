@@ -39,6 +39,33 @@ const backupBridge = {
     return ipcRenderer.invoke('open-backup-folder');
   },
 
+  /** 日次自動バックアップ保存先の情報 */
+  getBackupFolderPath: async () => {
+    try {
+      return await ipcRenderer.invoke('get-backup-folder-path');
+    } catch (_) {
+      return { success: false, message: 'バックアップフォルダ情報を取得できませんでした。' };
+    }
+  },
+
+  /** バックアップ保存先をダイアログで変更（即時保存） */
+  selectBackupFolder: async () => {
+    try {
+      return await ipcRenderer.invoke('select-backup-folder');
+    } catch (_) {
+      return { success: false, message: 'バックアップフォルダの選択に失敗しました。' };
+    }
+  },
+
+  /** バックアップ保存先を初期（ドキュメント/リハ業務管理_自動バックアップ）へ戻す */
+  resetBackupFolder: async () => {
+    try {
+      return await ipcRenderer.invoke('reset-backup-folder');
+    } catch (_) {
+      return { success: false, message: 'バックアップフォルダ設定を初期化できませんでした。' };
+    }
+  },
+
   /**
    * 共有フォルダ内の reha_shared_master.json を読み込む
    * @returns {Promise<{ exists: boolean, success?: boolean, data?: Object, sharedDir?: string, filePath?: string }>}
@@ -133,6 +160,15 @@ const backupBridge = {
       return await ipcRenderer.invoke('home-visit:select-pdf-folder', String(currentPath ?? ''));
     } catch (_) {
       return { canceled: true };
+    }
+  },
+
+  /** 家屋調査PDF参照フォルダをエクスプローラーで開く */
+  openHomeVisitPdfFolder: async (customFolderPath = '') => {
+    try {
+      return await ipcRenderer.invoke('home-visit:open-folder', String(customFolderPath ?? ''));
+    } catch (_) {
+      return { success: false, message: 'フォルダを開けませんでした。' };
     }
   }
 };

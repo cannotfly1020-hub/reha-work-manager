@@ -164,6 +164,33 @@ const DEFAULT_PATIENTS = [
   }
 ];
 
+/**
+ * 主担当セラピストIDを正規化（NONE/ANALGESIA/空白 → ''）
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeMainTherapistId(value) {
+  const id = String(value ?? '').trim();
+  if (!id || id === 'NONE' || id === 'ANALGESIA') return '';
+  return id;
+}
+
+/**
+ * 患者オブジェクトから主担当IDを解決（mainTherapistId 優先、旧キー互換）
+ * @param {object|null|undefined} patient
+ * @returns {string}
+ */
+export function resolveMainTherapistIdFromPatient(patient) {
+  if (!patient || typeof patient !== 'object') return '';
+  return normalizeMainTherapistId(
+    patient.mainTherapistId
+    ?? patient.assignedTherapistId
+    ?? patient.primaryTherapistId
+    ?? patient.therapistId
+    ?? ''
+  );
+}
+
 export function getAllPatients(includeDiscontinued = true) {
   try {
     const raw = storageGet(STORAGE_KEY);
@@ -193,7 +220,9 @@ export function getAllPatients(includeDiscontinued = true) {
         defaultUnits,
         exitDate,
         // 旧データ補完: 前医入院日未定義なら空文字（早期加算は未入力時 admissionDate）
-        priorAdmissionDate: normalizeDateString(p.priorAdmissionDate || '')
+        priorAdmissionDate: normalizeDateString(p.priorAdmissionDate || ''),
+        // 主担当: 旧キーのみのデータは mainTherapistId へ補完（1キー統一）
+        mainTherapistId: resolveMainTherapistIdFromPatient(p)
       };
     });
 
@@ -243,6 +272,20 @@ export function upsertPatient(rawData) {
       || ''
     );
 
+  const list = getAllPatients(true);
+  const existingIndex = list.findIndex((p) => p.id === id);
+  const prev = existingIndex >= 0 ? list[existingIndex] : null;
+
+  // 主担当: raw の新・旧キー → 既存値の順。NONE/ANALGESIA は未設定へ正規化して mainTherapistId 1キーに統一
+  const mainTherapistId = normalizeMainTherapistId(
+    rawData.mainTherapistId
+    ?? rawData.assignedTherapistId
+    ?? rawData.primaryTherapistId
+    ?? rawData.therapistId
+    ?? prev?.mainTherapistId
+    ?? ''
+  );
+
   const cleanPatient = {
     id,
     name,
@@ -273,12 +316,10 @@ export function upsertPatient(rawData) {
       if (!Number.isFinite(rawUnits)) return 3;
       return Math.min(4, Math.max(1, Math.round(rawUnits)));
     })(),
-    notes: normalizeString(rawData.notes || '')
+    notes: normalizeString(rawData.notes || ''),
+    mainTherapistId
   };
 
-  const list = getAllPatients(true);
-  const existingIndex = list.findIndex((p) => p.id === id);
-  const prev = existingIndex >= 0 ? list[existingIndex] : null;
   if (existingIndex >= 0) list[existingIndex] = cleanPatient;
   else list.push(cleanPatient);
 

@@ -37,6 +37,7 @@ import {
   setFacilityProfile,
   reloadForFacilityProfileChange
 } from '../../config/facilityConfig.js';
+import { setupSystemFolderSettingsUi, refreshSystemFolderSettingsUi } from '../../ui/systemFolderSettingsUi.js';
 
 let onStaffUpdatedCallback = null;
 
@@ -328,6 +329,9 @@ function switchSettingsTab(tabName) {
 
   if (btnSaveFacility) btnSaveFacility.style.display = isFacility ? '' : 'none';
   if (btnSaveStaff) btnSaveStaff.style.display = isFacility ? 'none' : '';
+  if (isFacility) {
+    refreshSystemFolderSettingsUi().catch(() => { /* ignore */ });
+  }
 }
 
 /**
@@ -476,6 +480,7 @@ function saveStaffSettings(closeModal) {
 
 export function setupStaffSettingsModalListeners(onUpdate) {
   onStaffUpdatedCallback = onUpdate;
+  setupSystemFolderSettingsUi();
 
   const btnOpen = document.getElementById('btnOpenStaffSettings');
   const modal = document.getElementById('modalStaffSettings');

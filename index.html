@@ -44,7 +44,7 @@
           👤 操作者: <span id="currentOperatorName">未設定</span>
           <button type="button" id="btnChangeOperator" class="btn-xs">変更</button>
         </div>
-        <div class="shared-folder-lamp" id="sharedFolderHeaderBadge" title="共有フォルダの設定・変更は「Excel出力」画面から行えます">
+        <div class="shared-folder-lamp" id="sharedFolderHeaderBadge" title="共有フォルダの設定・変更は「⚙ 施設環境・スタッフ設定」から行えます">
           <span id="sharedFolderStatusIcon">⚪</span>
           <span id="sharedFolderStatusText">院内LAN 未設定</span>
         </div>
@@ -369,45 +369,16 @@
           </div>
         </div>
 
-        <!-- PC自動バックアップ（Electronネイティブ1本化） -->
-        <div id="localBackupFolderPanel" style="margin-bottom:16px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:14px 16px;">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
-            <div>
-              <div style="font-weight:800; font-size:0.85rem; color:#1e40af; margin-bottom:4px;">📂 PC完全自動バックアップ</div>
-              <div id="backupFolderStatusBadge" style="font-size:0.75rem; color:#15803d; font-weight:600;">🟢 PC自動保存: 有効 (ドキュメント\リハ業務管理_自動バックアップ)</div>
-            </div>
-            <button id="btnOpenBackupFolder" type="button" style="padding:8px 14px; background:#2563eb; color:#fff; border:none; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; white-space:nowrap;">
-              📂 バックアップフォルダを開く
-            </button>
+        <div id="systemFolderSettingsHint" style="margin-bottom:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div style="flex:1 1 280px; font-size:0.78rem; color:#475569; line-height:1.45;">
+            ※院内共有マスター・日次自動バックアップ・家屋調査PDF参照フォルダの保存先設定は
+            <strong style="color:#0f172a;">⚙ 施設環境・スタッフ設定</strong> に集約しました。
           </div>
-          <p style="font-size:0.68rem; color:#64748b; margin:0; line-height:1.4;">
-            デスクトップアプリ起動時、データ変更に応じて <code style="background:#dbeafe; padding:0 3px; border-radius:3px;">ドキュメント\リハ業務管理_自動バックアップ</code> へ日次JSONを自動上書きします（14日超は自動削除）。手動の「📦 保存」「🏛 確定保存」も従来どおり利用できます。
-          </p>
+          <button type="button" id="btnOpenFacilityFolderSettingsFromExport" style="padding:7px 12px; background:#0284c7; color:#fff; border:none; border-radius:6px; font-weight:700; font-size:0.75rem; cursor:pointer; white-space:nowrap;">
+            ⚙ フォルダ設定を開く
+          </button>
         </div>
-
-        <!-- 院内LAN共有フォルダー設定（選択・変更・開く操作は本画面に一本化） -->
-        <div id="sharedFolderPanel" style="margin-bottom:16px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:14px 16px;">
-          <div style="display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:8px;">
-            <div style="min-width:0; flex:1;">
-              <div style="font-weight:800; font-size:0.85rem; color:#166534; margin-bottom:4px;">🌐 院内LAN共有フォルダー（複数PC同期）</div>
-              <div id="sharedFolderExportStatusBadge" style="font-size:0.75rem; color:#15803d; font-weight:600; word-break:break-all;">共有先: 未設定 (ローカル)</div>
-              <div id="sharedFolderMasterPathHint" style="font-size:0.68rem; color:#64748b; margin-top:3px; word-break:break-all;"></div>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button id="btnSelectSharedFolderExport" type="button" style="padding:8px 14px; background:#16a34a; color:#fff; border:none; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; white-space:nowrap;">
-                📁 共有フォルダを選択・変更
-              </button>
-              <button id="btnOpenSharedFolderExport" type="button" style="padding:8px 14px; background:#fff; color:#166534; border:1px solid #86efac; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; white-space:nowrap;">
-                📂 エクスプローラーで開く
-              </button>
-            </div>
-          </div>
-          <p style="font-size:0.68rem; color:#64748b; margin:0; line-height:1.4;">
-            NAS等の共有フォルダを指定すると、全PCが同じ <code style="background:#dcfce7; padding:0 3px; border-radius:3px;">reha_shared_master.json</code> を自動読み書きします。設定・変更はこの画面のみで行います（ヘッダーは同期状態ランプのみ表示）。
-          </p>
-        </div>
-
-        <div style="display:grid; grid-template-columns: 1.1fr 0.9fr; gap:16px; background:#f8fafc; padding:16px; border-radius:8px; border:1px solid #e2e8f0;">
+<div style="display:grid; grid-template-columns: 1.1fr 0.9fr; gap:16px; background:#f8fafc; padding:16px; border-radius:8px; border:1px solid #e2e8f0;">
           <!-- バックアップ保存エリア（日常随時 ＆ 5/31年度確定） -->
           <div style="display:flex; flex-direction:column; gap:12px;">
             <!-- 通常バックアップ -->
@@ -769,6 +740,13 @@
           <label style="font-size:0.75rem; font-weight:700; display:block;">特記事項・備考</label>
           <input type="text" id="patientFormNotes" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
         </div>
+        <div>
+          <label for="patientFormMainTherapistId" style="font-size:0.75rem; font-weight:700; display:block;">担当セラピスト（主担当）</label>
+          <select id="patientFormMainTherapistId" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-weight:600;">
+            <option value="">未設定</option>
+          </select>
+          <small style="display:block; margin-top:3px; font-size:0.7rem; color:#64748b;">※未設定の場合、家屋調査連携では担当者名を自動送信しません。</small>
+        </div>
         <div id="homeVisitButtonsRow" style="display:none; flex-direction:column; gap:6px; padding:8px; border:1px solid #e2e8f0; border-radius:6px; background:#f8fafc;">
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <span style="font-size:0.75rem; font-weight:700; color:#334155;">家屋調査報告書</span>
@@ -779,11 +757,6 @@
             <button type="button" id="btnCreateHomeVisitReport" style="flex:1 1 200px; padding:6px 12px; background:#f0fdfa; border:1px solid #5eead4; color:#0f766e; border-radius:4px; cursor:pointer; font-weight:700;" title="保存済みの患者情報を引き継いで reha-home-visit を起動します">🏠 家屋調査報告書を作成</button>
             <button type="button" id="btnPrintHomeVisitFieldSheet" style="flex:1 1 200px; padding:6px 12px; background:#fffbeb; border:1px solid #fcd34d; color:#b45309; border-radius:4px; cursor:pointer; font-weight:700;" title="家屋調査アプリを起動して手書き用の現場調査票を印刷">📋 現場調査票を印刷</button>
             <button type="button" id="btnOpenHomeVisitPdf" disabled style="flex:1 1 200px; padding:6px 12px; background:#f1f5f9; border:1px solid #cbd5e1; color:#94a3b8; border-radius:4px; cursor:not-allowed; font-weight:700; display:none;" title="家屋調査報告書PDFが未作成です">📄 報告書PDFを開く</button>
-          </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:nowrap; font-size:0.7rem;">
-            <span id="homeVisitFolderLabel" style="flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#64748b;">参照先: 初期フォルダ（家屋調査報告書PDF）</span>
-            <button type="button" id="btnChangeHomeVisitFolder" style="flex:0 0 auto; padding:2px 8px; background:#fff; border:1px solid #cbd5e1; color:#334155; border-radius:4px; cursor:pointer; font-size:0.7rem; font-weight:700;" title="家屋調査報告書アプリの保存先と同じフォルダを指定すると同期します（院内共有フォルダも可）">📂 参照先変更</button>
-            <button type="button" id="btnResetHomeVisitFolder" style="display:none; flex:0 0 auto; padding:2px 8px; background:#fff; border:1px solid #cbd5e1; color:#64748b; border-radius:4px; cursor:pointer; font-size:0.7rem;" title="初期フォルダ（ドキュメント/家屋調査報告書PDF）へ戻します">🔄 初期に戻す</button>
           </div>
         </div>
         <div style="display:flex; justify-content:space-between; margin-top:8px;">
@@ -1149,6 +1122,44 @@
             <p style="font-size:0.68rem; color:#64748b; margin:8px 0 0;">
               午前終了〜午後開始のあいだが外来カレンダー上の昼休み帯になります。既存の予約データはそのまま保持されます。
             </p>
+          </div>
+
+          <div id="systemExternalFolderSection" style="background:#fff7ed; border:1px solid #fdba74; border-radius:6px; padding:12px;">
+            <div style="font-size:0.85rem; font-weight:800; color:#9a3412; margin-bottom:8px;">🗂 システム・外部フォルダ連携設定</div>
+            <p style="font-size:0.7rem; color:#78716c; margin:0 0 10px; line-height:1.4;">
+              フォルダ選択は即時保存されます（「施設設定を保存」とは独立）。院内共有サーバーや家屋調査アプリの保存先と同じ場所を指定してください。
+            </p>
+
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:6px; padding:10px;">
+                <div style="font-size:0.78rem; font-weight:800; color:#166534; margin-bottom:4px;">院内共有マスターフォルダ</div>
+                <div id="facilitySharedFolderPathLabel" style="font-size:0.7rem; color:#475569; word-break:break-all; margin-bottom:6px;">共有先: 未設定</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="btnFacilitySelectSharedFolder" style="padding:4px 10px; background:#16a34a; color:#fff; border:none; border-radius:4px; font-size:0.72rem; font-weight:700; cursor:pointer;">📂 フォルダ選択</button>
+                  <button type="button" id="btnFacilityOpenSharedFolder" style="padding:4px 10px; background:#fff; color:#166534; border:1px solid #86efac; border-radius:4px; font-size:0.72rem; font-weight:700; cursor:pointer;">📁 開く</button>
+                </div>
+              </div>
+
+              <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:6px; padding:10px;">
+                <div style="font-size:0.78rem; font-weight:800; color:#1d4ed8; margin-bottom:4px;">日次自動バックアップ保存先</div>
+                <div id="facilityBackupFolderPathLabel" style="font-size:0.7rem; color:#475569; word-break:break-all; margin-bottom:6px;">保存先: 初期フォルダ</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="btnFacilitySelectBackupFolder" style="padding:4px 10px; background:#2563eb; color:#fff; border:none; border-radius:4px; font-size:0.72rem; font-weight:700; cursor:pointer;">📂 フォルダ変更</button>
+                  <button type="button" id="btnFacilityResetBackupFolder" style="display:none; padding:4px 10px; background:#fff; color:#64748b; border:1px solid #cbd5e1; border-radius:4px; font-size:0.72rem; cursor:pointer;">🔄 初期に戻す</button>
+                  <button type="button" id="btnFacilityOpenBackupFolder" style="padding:4px 10px; background:#fff; color:#1d4ed8; border:1px solid #93c5fd; border-radius:4px; font-size:0.72rem; font-weight:700; cursor:pointer;">📁 開く</button>
+                </div>
+              </div>
+
+              <div style="background:#faf5ff; border:1px solid #d8b4fe; border-radius:6px; padding:10px;">
+                <div style="font-size:0.78rem; font-weight:800; color:#6b21a8; margin-bottom:4px;">家屋調査報告書PDF 参照フォルダ</div>
+                <div id="facilityHomeVisitFolderPathLabel" style="font-size:0.7rem; color:#475569; word-break:break-all; margin-bottom:6px;">参照先: 初期フォルダ（家屋調査報告書PDF）</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="btnFacilitySelectHomeVisitFolder" style="padding:4px 10px; background:#7c3aed; color:#fff; border:none; border-radius:4px; font-size:0.72rem; font-weight:700; cursor:pointer;">📂 フォルダ変更</button>
+                  <button type="button" id="btnFacilityResetHomeVisitFolder" style="display:none; padding:4px 10px; background:#fff; color:#64748b; border:1px solid #cbd5e1; border-radius:4px; font-size:0.72rem; cursor:pointer;">🔄 初期に戻す</button>
+                  <button type="button" id="btnFacilityOpenHomeVisitFolder" style="padding:4px 10px; background:#fff; color:#6b21a8; border:1px solid #d8b4fe; border-radius:4px; font-size:0.72rem; font-weight:700; cursor:pointer;">📁 開く</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

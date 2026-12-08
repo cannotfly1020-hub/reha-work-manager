@@ -220,6 +220,25 @@ function setupHomeVisitPdfIpc() {
       return { success: false, message: 'PDFを開けませんでした。' };
     }
   });
+
+  // 家屋調査PDF参照フォルダをエクスプローラーで開く（カスタム未指定時は最新標準フォルダ）
+  ipcMain.handle('home-visit:open-folder', async (event, customFolderPath) => {
+    try {
+      const { dirs } = resolveSearchDirs(app.getPath('documents'), customFolderPath);
+      const target = dirs[0];
+      if (!target) return { success: false, message: '参照フォルダを特定できませんでした。' };
+      const fs = require('fs');
+      if (!fs.existsSync(target)) fs.mkdirSync(target, { recursive: true });
+      const errorMessage = await shell.openPath(path.resolve(target));
+      if (errorMessage) {
+        return { success: false, message: `フォルダを開けませんでした: ${errorMessage}` };
+      }
+      return { success: true, path: target };
+    } catch (error) {
+      console.error('home-visit:open-folder error:', error);
+      return { success: false, message: 'フォルダを開けませんでした。' };
+    }
+  });
 }
 
 app.whenReady().then(() => {
