@@ -1,5 +1,7 @@
 // js/print/printWeeklyReceptionBook.js
 // 【週間予約受付簿】専用（午前・午後 A4縦 2枚）— 完全固定版（以後この帳票は改修しない）
+// 改定（患者ID印字）: 1段目を担当バッジ＋患者IDの横並び（マスタにある患者のみ ID: を印字）。
+//   氏名は下段フル幅で省略せず折り返す。行高・A4縦2枚（午前1枚・午後1枚）は据え置き。
 // ★画面カレンダー・予約CRUD・DnD・Excel には一切干渉しない
 
 import { formatDateYMD, getWeekDates } from '../core/dateUtils.js';
@@ -117,11 +119,11 @@ function collectWeekAppointments(weekDates) {
 }
 
 /**
- * 縦2段カード（上：担当／消炎バッジ、下：フルネーム）— ellipsis 禁止
+ * 縦2段カード（1段目：担当バッジと患者IDを横並び、2段目：フルネーム）— ellipsis 禁止
+ * 患者IDはマスタに存在するときだけ出す（マスタ欠落時は氏名欄の ID フォールバックと二重にしない）
  * @param {object} apt
  * @param {object[]} therapists
  * @param {Record<string, object>} colorMap
- * @param {'book'|'paper'} mode
  */
 function renderPatientCardHtml(apt, therapists, colorMap) {
   const patient = getPatientById(apt.patientId);
@@ -135,17 +137,26 @@ function renderPatientCardHtml(apt, therapists, colorMap) {
     ? `background:${ANALGESIA_COLOR.cardBg};border-color:#fde68a;border-left-color:${ANALGESIA_COLOR.bg};`
     : `border-left-color:${color.border};`;
   const badgeStyle = `background:${color.bg};color:${color.fg};border-color:${color.border};`;
+  const idTag = patient
+    ? `<span class="patient-id-tag">ID:${sanitizeHtml(apt.patientId)}</span>`
+    : '';
 
   return `
     <div class="${cardCls}" style="${cardStyle}">
-      <div class="staff-tag" style="${badgeStyle}">${sanitizeHtml(badgeText)}</div>
+      <div class="card-top-row">
+        <div class="staff-tag" style="${badgeStyle}">${sanitizeHtml(badgeText)}</div>
+        ${idTag}
+      </div>
       <div class="name-text">${sanitizeHtml(name)} 様</div>
     </div>
   `;
 }
 
 function openPrintWindow(html) {
-  const printWindow = window.open('', '_blank', 'width=900,height=1200');
+  const browserWindow = globalThis.window;
+  const printWindow = browserWindow && typeof browserWindow.open === 'function'
+    ? browserWindow.open('', '_blank', 'width=900,height=1200')
+    : null;
   if (!printWindow) {
     showToast('印刷ポップアップがブロックされました。ブラウザ設定をご確認ください。', 'warn');
     return null;
@@ -419,25 +430,43 @@ const BOOK_SHARED_CSS = `
     min-height: calc(var(--row-mm, 20mm) - 3px); box-sizing: border-box;
   }
   .patient-card {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: center;
     gap: 1px; padding: 1px 2px; border-radius: 3px;
     background: #f8fafc; border: 1px solid #cbd5e1; border-left: 3px solid #1d4ed8;
-    box-sizing: border-box; width: 100%; text-align: center; flex: 0 1 auto;
+    box-sizing: border-box; width: 100%; text-align: center; flex: 0 0 auto;
   }
   .patient-card.anti { background: #fffbeb; }
+  .patient-card .card-top-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 2px; line-height: 1.05; width: 100%; min-width: 0; flex-wrap: nowrap;
+  }
   .patient-card .staff-tag {
-    display: inline-block; font-size: 8.5pt; font-weight: 800;
-    padding: 1px 5px; border-radius: 3px; line-height: 1.2; text-align: center;
+    display: inline-block; font-size: 7.5pt; font-weight: 800;
+    padding: 0 4px; border-radius: 3px; line-height: 1.05; text-align: center;
+    white-space: nowrap; overflow: hidden; flex: 1 1 auto; min-width: 0; max-width: 70%;
+  }
+  .patient-card .patient-id-tag {
+    flex: 0 0 auto; font-size: 6.5pt; font-weight: 700; color: #334155;
+    line-height: 1.05; white-space: nowrap; text-align: right;
   }
   .patient-card .name-text {
-    font-size: 10.5pt; font-weight: 800; color: #0f172a; line-height: 1.2;
-    letter-spacing: 0.02em; text-align: center;
-    white-space: normal; overflow: visible; text-overflow: clip;
+    font-size: 9.5pt; font-weight: 800; color: #0f172a; line-height: 1.1;
+    letter-spacing: 0.02em; text-align: center; width: 100%;
+    white-space: normal; overflow: visible;
     word-break: break-word; overflow-wrap: anywhere;
   }
-  .slot-patients-container.is-multi .patient-card { padding: 0 2px; }
-  .slot-patients-container.is-multi .patient-card .staff-tag { font-size: 8pt; padding: 0 4px; }
-  .slot-patients-container.is-multi .patient-card .name-text { font-size: 10pt; }
+  .slot-patients-container.is-multi { gap: 1px; justify-content: center; }
+  .slot-patients-container.is-multi .patient-card { padding: 0 1px; gap: 0; }
+  .slot-patients-container.is-multi .card-top-row { gap: 1px; line-height: 1.0; }
+  .slot-patients-container.is-multi .patient-card .staff-tag {
+    font-size: 6.5pt; line-height: 1.0; padding: 0 2px;
+  }
+  .slot-patients-container.is-multi .patient-card .patient-id-tag {
+    font-size: 6pt; line-height: 1.0;
+  }
+  .slot-patients-container.is-multi .patient-card .name-text {
+    font-size: 8.5pt; line-height: 1.05;
+  }
   .footer {
     display: flex; justify-content: space-between; gap: 8px;
     margin-top: 1.5mm; padding-top: 2px; border-top: 1px solid #e2e8f0;
