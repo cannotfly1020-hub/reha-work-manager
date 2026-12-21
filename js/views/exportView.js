@@ -99,7 +99,7 @@ async function handleExportUketsuke(monthInput) {
   showToast(`${year}年${month}月 受付提出用Excelを集計・生成中...`, 'info');
   try {
     await loadMonthOnDemand(year, month);
-    // 年間推移（暦年1〜12月）用に当該西暦年を先読み（10月ライブ集計含む）
+    // 年間推移（暦年1〜12月）用に当該西暦年を先読み（10月以降のライブ集計含む）
     await loadYearOnDemand(year);
     // 旧年度跨ぎ互換（未使用でも無害）
     try {

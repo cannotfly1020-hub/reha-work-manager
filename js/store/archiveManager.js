@@ -104,9 +104,10 @@ export function listScheduleKeysForMonth(year, month) {
  * 過去月をオンデマンドでメモリへ展開。完了後は getDailySchedule が同期で読める。
  * @param {number} year
  * @param {number} month
+ * @param {{ skipPurge?: boolean }} [options] skipPurge=true のとき末尾パージを抑止（年一括読込用）
  * @returns {Promise<{ year: number, month: number, loaded: number, keys: number }>}
  */
-export async function loadMonthOnDemand(year, month) {
+export async function loadMonthOnDemand(year, month, options = {}) {
   const y = Number(year);
   const m = Number(month);
   if (!y || !m || m < 1 || m > 12) {
@@ -127,20 +128,23 @@ export async function loadMonthOnDemand(year, month) {
   const loaded = await storageHydrateKeys(toLoad);
   onDemandMonths.add(ym);
 
-  // アクティブ窓外の古いオンデマンド月をメモリから安全に破棄
-  await purgeStaleOnDemandCaches(y, m);
+  // 通常の月切替ではアクティブ窓外の古いオンデマンド月をメモリから破棄
+  if (!options?.skipPurge) {
+    await purgeStaleOnDemandCaches(y, m);
+  }
 
   return { year: y, month: m, loaded, keys: toLoad.length };
 }
 
 /**
  * 年間推移など向け: 指定年の1〜12月を順にハイドレート
+ * ループ中は途中パージを抑え、集計完了まで1〜12月をメモリに残す
  * @param {number} year
  */
 export async function loadYearOnDemand(year) {
   const y = Number(year);
   for (let m = 1; m <= 12; m += 1) {
-    await loadMonthOnDemand(y, m);
+    await loadMonthOnDemand(y, m, { skipPurge: true });
   }
 }
 
@@ -152,11 +156,11 @@ export async function loadFiscalYearOnDemand(fiscalStartYear) {
   const y0 = Number(fiscalStartYear);
   if (!y0) return;
   for (let m = 4; m <= 12; m += 1) {
-    await loadMonthOnDemand(y0, m);
+    await loadMonthOnDemand(y0, m, { skipPurge: true });
   }
   const y1 = y0 + 1;
   for (let m = 1; m <= 3; m += 1) {
-    await loadMonthOnDemand(y1, m);
+    await loadMonthOnDemand(y1, m, { skipPurge: true });
   }
 }
 

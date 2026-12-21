@@ -2,7 +2,7 @@
 // 年間推移（点数票準拠・暦年 1月〜12月＋年間合計）
 // 「年間推移」1枚完結: 上段=疾患別合算表 / 下段=総点数＋3大疾患グラフ（A4横1枚）
 // 原本（点数票_2.xlsx）準拠: 運動器・脳血管・廃用・早期加算・請求総点数（入外合算）
-// 2026年1〜9月: annualScoreHistorical2026.js 確定値／10月: ライブ入外合算／11・12月: 空欄
+// 2026年1〜9月: annualScoreHistorical2026.js 確定値／10月以降: システム実績ライブ集計（未実績の未来月は空欄）
 // ※既存の個別リハ患者シート・20名分割・PT/OT結合は本ファイルでは触らない
 
 import { ANNUAL_HISTORICAL_DATA_2026 } from '../../annualScoreHistorical2026.js';
@@ -157,7 +157,7 @@ function statsFromHistorical(hist, month) {
  * ライブ集計1ヶ月分
  * @param {object} aggregated
  */
-function aggregateMonthTrendStats(aggregated) {
+export function aggregateMonthTrendStats(aggregated) {
   const st = emptyMonthStats();
   st.source = 'live';
   Object.values(aggregated?.patientMap || {}).forEach((item) => {
@@ -168,6 +168,8 @@ function aggregateMonthTrendStats(aggregated) {
 
     (item.slots || []).forEach((s) => {
       if (!s) return;
+      // 透析時運動指導等加算は並行レーン（units: 0）。通常リハ1単位へ誤加算しない
+      if (s.isDialysisReha) return;
 
       if (s.isAnalgesia || p.diseaseType === 'ANALGESIA') {
         if (!isIn) {
@@ -233,12 +235,50 @@ function aggregateMonthTrendStats(aggregated) {
   return st;
 }
 
+function blankMonthStats() {
+  const blank = emptyMonthStats();
+  blank.isBlank = true;
+  blank.source = 'blank';
+  return blank;
+}
+
+/**
+ * ライブ集計に実績が1件もないか（単位・点数・早期加算・計画料・消炎）
+ * @param {ReturnType<typeof emptyMonthStats>} st
+ */
+function isEmptyLiveStats(st) {
+  if (!st) return true;
+  if ((Number(st.grandPoints) || 0) !== 0) return false;
+  if ((Number(st.grandUnits) || 0) !== 0) return false;
+  if ((Number(st.in?.units) || 0) !== 0 || (Number(st.in?.points) || 0) !== 0) return false;
+  if ((Number(st.out?.units) || 0) !== 0 || (Number(st.out?.points) || 0) !== 0) return false;
+  if ((Number(st.early?.units) || 0) !== 0 || (Number(st.early?.points) || 0) !== 0 || (Number(st.early?.count) || 0) !== 0) {
+    return false;
+  }
+  if ((Number(st.plan?.count) || 0) !== 0 || (Number(st.plan?.points) || 0) !== 0) return false;
+  if ((Number(st.out?.ANALGESIA?.count) || 0) !== 0 || (Number(st.out?.ANALGESIA?.points) || 0) !== 0) return false;
+  return true;
+}
+
+/**
+ * 基準年月より後の暦月か
+ * @param {number} year
+ * @param {number} month
+ * @param {Date} [now]
+ */
+function isFutureCalendarMonth(year, month, now = new Date()) {
+  const nowYear = now.getFullYear();
+  const nowMonth = now.getMonth() + 1;
+  return year > nowYear || (year === nowYear && month > nowMonth);
+}
+
 /**
  * 暦年12ヶ月の統計を構築
  * @param {number} calendarYear
+ * @param {Date} [now] 未来月空欄判定の基準日（省略時は現在日時）
  * @returns {ReturnType<typeof emptyMonthStats>[]}
  */
-function buildCalendarYearStats(calendarYear) {
+export function buildCalendarYearStats(calendarYear, now = new Date()) {
   const y = Number(calendarYear);
   const hist = (y === Number(ANNUAL_HISTORICAL_DATA_2026?.year))
     ? ANNUAL_HISTORICAL_DATA_2026
@@ -248,33 +288,21 @@ function buildCalendarYearStats(calendarYear) {
   );
 
   return CALENDAR_MONTHS.map((month) => {
-    // 1〜9月: 確定履歴（2026）
+    // 2026年1〜9月: 確定履歴
     if (hist && confirmed.has(month) && month <= 9) {
       return statsFromHistorical(hist, month);
     }
-    // 10月: ライブ集計
-    if (month === 10) {
-      try {
-        return aggregateMonthTrendStats(aggregateFromAppSchedule(y, 10));
-      } catch (_) {
-        return emptyMonthStats();
-      }
-    }
-    // 11・12月（および履歴外）: 空欄
-    if (month >= 11 || (hist && month <= 9 && !confirmed.has(month))) {
-      const blank = emptyMonthStats();
-      blank.isBlank = true;
-      blank.source = 'blank';
-      return blank;
-    }
-    // 非2026年など: 可能ならライブ
+    // 上記以外（2026年10〜12月、2027年以降の1〜12月）: ライブ集計
     try {
-      return aggregateMonthTrendStats(aggregateFromAppSchedule(y, month));
-    } catch (_) {
-      const blank = emptyMonthStats();
-      blank.isBlank = true;
-      blank.source = 'blank';
-      return blank;
+      const live = aggregateMonthTrendStats(aggregateFromAppSchedule(y, month));
+      if (isFutureCalendarMonth(y, month, now) && isEmptyLiveStats(live)) {
+        return blankMonthStats();
+      }
+      return live;
+    } catch (err) {
+      console.error('[yearlyTrend] live aggregate failed:', y, month, err);
+      if (isFutureCalendarMonth(y, month, now)) return blankMonthStats();
+      return emptyMonthStats();
     }
   });
 }
@@ -487,8 +515,8 @@ export function writeYearlyTrendSheet(wb, year, _month) {
   r += 1;
 
   const histNote = (calendarYear === 2026)
-    ? '1〜9月=点数票_2.xlsx確定値（変更なし）／10月〜=システム集計の点数（単位×規定単価）／11・12月=空欄'
-    : '月次ライブ集計（点数）';
+    ? '1〜9月=点数票_2.xlsx確定値（変更なし）／10月以降=システム実績ライブ集計（単位×規定単価・未実績の未来月は空欄）'
+    : '月次ライブ集計（点数・未実績の未来月は空欄）';
   setStyledCell(ws, r, 0, `${histNote}　※下段: 左=請求総点数／右=3大疾患`, {
     font: { name: 'Meiryo UI', sz: 8.5, color: { rgb: '64748B' } }
   });
