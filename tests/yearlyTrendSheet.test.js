@@ -5,6 +5,12 @@
 
 import { describe, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import vm from 'node:vm';
 
 const lsStore = new Map();
 globalThis.localStorage = {
@@ -246,5 +252,96 @@ describe('loadYearOnDemand: 年一括読込中は途中パージしない', () =
     await loadMonthOnDemand(2020, 1);
     await loadMonthOnDemand(2020, 2);
     assert.equal(storageMemoryHas(janKey), false, '通常の月切替では窓外の前月をパージする');
+  });
+});
+
+function assertNumberCellDisplayStyle(cell, label) {
+  assert.ok(cell, `${label} セルがある`);
+  assert.equal(cell.s?.alignment?.shrinkToFit, true, `${label} shrinkToFit`);
+  assert.notEqual(cell.s?.alignment?.wrapText, true, `${label} wrapText は無効`);
+}
+
+describe('writeYearlyTrendSheet: ### 防止（列幅・縮小表示）', () => {
+  test('運動器・総点数の月別／年間合計セルに shrinkToFit があり wrapText ではない', () => {
+    seedPatient();
+    seedRehaDay('2026-10-15', 2);
+    seedRehaDay('2026-11-16', 2);
+    seedRehaDay('2026-12-17', 2);
+
+    const wb = window.XLSX.utils.book_new();
+    writeYearlyTrendSheet(wb, 2026, 12);
+    const ws = wb.Sheets[YEARLY_TREND_SHEET];
+
+    // 行4=運動器, 行8=請求総点数。D=1月, I=6月, N=11月, O=12月, P=年間合計
+    for (const addr of ['D4', 'I4', 'N4', 'O4', 'P4', 'D8', 'I8', 'N8', 'O8', 'P8']) {
+      assertNumberCellDisplayStyle(ws[addr], addr);
+    }
+    assert.equal(ws.D4.v, ANNUAL_HISTORICAL_DATA_2026.diseaseTotals.locomotive.units[1]);
+    assert.equal(ws.D8.v, ANNUAL_HISTORICAL_DATA_2026.grandTotalPoints[1]);
+    assert.ok(Number(ws.P4.f) || String(ws.P4.f).startsWith('SUM('));
+  });
+
+  test('月別列と年間合計列は6〜7桁カンマ数値が収まる幅である', () => {
+    const wb = window.XLSX.utils.book_new();
+    writeYearlyTrendSheet(wb, 2026, 12);
+    const ws = wb.Sheets[YEARLY_TREND_SHEET];
+    const cols = ws['!cols'] || [];
+    for (let c = 3; c <= 14; c += 1) {
+      assert.ok((cols[c]?.wch || 0) >= 11, `月列 index ${c} の幅`);
+    }
+    assert.ok((cols[15]?.wch || 0) >= 13, '年間合計列の幅');
+  });
+
+  test('実xlsxの列幅が書き出され、数値表示に十分な幅がある', () => {
+    const bundlePath = join(dirname(fileURLToPath(import.meta.url)), '../js/vendor/xlsx.bundle.js');
+    const sandbox = {
+      console,
+      Uint8Array,
+      ArrayBuffer,
+      Buffer,
+      setTimeout,
+      clearTimeout
+    };
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readFileSync(bundlePath, 'utf8'), sandbox);
+    const RealXLSX = sandbox.XLSX || sandbox.window.XLSX;
+    assert.ok(RealXLSX?.write, 'vendor xlsx をブラウザ相当で読み込める');
+    const mockXlsx = window.XLSX;
+    const tmpDir = mkdtempSync(join(tmpdir(), 'yearly-trend-'));
+    const xlsxPath = join(tmpDir, 'yearly-trend.xlsx');
+    try {
+      window.XLSX = RealXLSX;
+      const wb = RealXLSX.utils.book_new();
+      writeYearlyTrendSheet(wb, 2026, 12);
+      const out = RealXLSX.write(wb, { bookType: 'xlsx', type: 'buffer' });
+      writeFileSync(xlsxPath, Buffer.from(out));
+
+      const sheetXml = execFileSync('unzip', ['-p', xlsxPath, 'xl/worksheets/sheet1.xml'], { encoding: 'utf8' });
+      const stylesXml = execFileSync('unzip', ['-p', xlsxPath, 'xl/styles.xml'], { encoding: 'utf8' });
+
+      const colWidths = [...sheetXml.matchAll(/<col\b[^>]*\bmin="(\d+)"[^>]*\bmax="(\d+)"[^>]*\bwidth="([\d.]+)"/g)];
+      assert.ok(colWidths.length > 0, '列幅定義がある');
+      const widthByCol = {};
+      for (const m of colWidths) {
+        const min = Number(m[1]);
+        const max = Number(m[2]);
+        const width = Number(m[3]);
+        for (let c = min; c <= max; c += 1) widthByCol[c] = width;
+      }
+      // Excel列番号は1始まり。D=4 … O=15 が月、P=16 が年間合計
+      for (let c = 4; c <= 15; c += 1) {
+        assert.ok((widthByCol[c] || 0) >= 11, `xlsx 月列 ${c} width=${widthByCol[c]}`);
+      }
+      assert.ok((widthByCol[16] || 0) >= 13, `xlsx 年間合計列 width=${widthByCol[16]}`);
+
+      // 同梱 xlsx-js-style 1.2.0 は alignment.shrinkToFit を styles.xml へ出力しない
+      assert.equal(stylesXml.includes('shrinkToFit'), false);
+      assert.ok(stylesXml.includes('wrapText'), 'ラベル用 wrapText は出力される');
+    } finally {
+      window.XLSX = mockXlsx;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

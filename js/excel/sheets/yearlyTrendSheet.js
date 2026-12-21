@@ -398,7 +398,7 @@ function styleNum(zebra, emphasize) {
       color: { rgb: emphasize ? '0F172A' : '334155' }
     },
     fill: zebra ? { fgColor: { rgb: 'F8FAFC' } } : { fgColor: { rgb: 'FFFFFF' } },
-    alignment: { horizontal: 'right', vertical: 'center', shrinkToFit: true },
+    alignment: { horizontal: 'right', vertical: 'center', shrinkToFit: true, wrapText: false },
     border: thinBorder(),
     numFmt: '#,##0'
   };
@@ -408,7 +408,7 @@ function styleSubTotal() {
   return {
     font: { name: 'Meiryo UI', sz: 10, bold: true, color: { rgb: '0F172A' } },
     fill: { fgColor: { rgb: 'E2E8F0' } },
-    alignment: { horizontal: 'right', vertical: 'center', shrinkToFit: true },
+    alignment: { horizontal: 'right', vertical: 'center', shrinkToFit: true, wrapText: false },
     border: {
       top: { style: 'thin', color: { rgb: '64748B' } },
       bottom: { style: 'double', color: { rgb: '334155' } },
@@ -421,9 +421,9 @@ function styleSubTotal() {
 
 function styleGrand() {
   return {
-    font: { name: 'Meiryo UI', sz: 12, bold: true, color: { rgb: 'FFFFFF' } },
+    font: { name: 'Meiryo UI', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
     fill: { fgColor: { rgb: '0F172A' } },
-    alignment: { horizontal: 'right', vertical: 'center', shrinkToFit: true },
+    alignment: { horizontal: 'right', vertical: 'center', shrinkToFit: true, wrapText: false },
     border: {
       top: { style: 'thin', color: { rgb: '0F172A' } },
       bottom: { style: 'double', color: { rgb: '0F172A' } },
@@ -454,14 +454,14 @@ function writeMetricRow(ws, row, merges, opts) {
       ? { ...styleSubTotal(), alignment: { horizontal: 'center', vertical: 'center', wrapText: true } }
       : styleCat(catFill));
   const itemStyle = isGrand
-    ? { ...styleGrand(), alignment: { horizontal: 'left', vertical: 'center' } }
+    ? { ...styleGrand(), alignment: { horizontal: 'left', vertical: 'center', shrinkToFit: true, wrapText: false } }
     : (isSubtotal
-      ? { ...styleSubTotal(), alignment: { horizontal: 'left', vertical: 'center' } }
+      ? { ...styleSubTotal(), alignment: { horizontal: 'left', vertical: 'center', shrinkToFit: true, wrapText: false } }
       : styleItem(zebra));
   const metricStyle = isGrand
-    ? { ...styleGrand(), alignment: { horizontal: 'center', vertical: 'center' } }
+    ? { ...styleGrand(), alignment: { horizontal: 'center', vertical: 'center', shrinkToFit: true, wrapText: false } }
     : (isSubtotal
-      ? { ...styleSubTotal(), alignment: { horizontal: 'center', vertical: 'center' } }
+      ? { ...styleSubTotal(), alignment: { horizontal: 'center', vertical: 'center', shrinkToFit: true, wrapText: false } }
       : styleMetric(zebra));
   const numStyle = isGrand ? styleGrand() : (isSubtotal ? styleSubTotal() : styleNum(zebra, false));
   const totalStyle = isGrand ? styleGrand() : (isSubtotal ? styleSubTotal() : styleNum(zebra, true));
@@ -665,11 +665,11 @@ export function writeYearlyTrendSheet(wb, year, _month) {
   }
 
   ws['!cols'] = [
-    { wch: 7 },
+    { wch: 8 },
     { wch: 12 },
     { wch: 6 },
-    ...Array.from({ length: 12 }, () => ({ wch: 8.5 })),
-    { wch: 10 }
+    ...Array.from({ length: 12 }, () => ({ wch: 12 })),
+    { wch: 14 }
   ];
   ws['!rows'] = rowHeights.map((h) => ({ hpt: h || 16 }));
   ws['!merges'] = merges;
