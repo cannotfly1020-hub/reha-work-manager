@@ -149,6 +149,7 @@ export function renderAuditTimeline() {
     SCHEDULE: '時間割',
     APPOINTMENT: '外来予約',
     PATIENT: '患者台帳',
+    LOAN: '物品貸出',
     SYSTEM: 'システム'
   };
 

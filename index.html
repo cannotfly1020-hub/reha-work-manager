@@ -304,8 +304,15 @@
           <option value="HOSPITAL">院内備品</option>
           <option value="VENDOR">業者借用</option>
         </select>
+        <label style="display:flex; align-items:center; gap:4px; font-size:0.8rem; color:#9a3412; font-weight:700; white-space:nowrap;">
+          <input type="checkbox" id="loanPatientBillingOnly">
+          患者請求のみ
+        </label>
       </div>
-      <button id="btnNewLoan" style="padding:8px 16px; background:#0284c7; color:#fff; border:none; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">＋ 貸出登録</button>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button id="btnPrintLoanList" type="button" style="padding:8px 12px; background:#fff; color:#0369a1; border:1px solid #0284c7; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">🖨 一覧印刷</button>
+        <button id="btnNewLoan" style="padding:8px 16px; background:#0284c7; color:#fff; border:none; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">＋ 貸出登録</button>
+      </div>
     </div>
     <div class="table-container" id="loanTableContainer"></div>
   </section>
@@ -441,6 +448,7 @@
             <option value="SCHEDULE">時間割</option>
             <option value="APPOINTMENT">外来予約</option>
             <option value="PATIENT">患者台帳</option>
+            <option value="LOAN">物品貸出</option>
             <option value="SYSTEM">システム</option>
           </select>
           <input type="text" id="auditSearchInput" placeholder="患者名・操作者・内容で検索..." style="flex:1; min-width:180px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:4px; font-size:0.78rem;">
@@ -773,8 +781,9 @@
   <!-- モーダル 3: 物品貸出登録 -->
   <div id="modalLoanRegister" class="modal-overlay">
     <div class="modal-card">
-      <h3 style="font-size:1rem; font-weight:700; margin-bottom:12px;">新規物品・装具貸出</h3>
+      <h3 id="loanModalTitle" style="font-size:1rem; font-weight:700; margin-bottom:12px;">新規物品・装具貸出</h3>
       <form id="loanRegisterForm" style="display:flex; flex-direction:column; gap:10px; font-size:0.85rem;">
+        <input type="hidden" id="loanEditId" value="">
         <div>
           <label style="font-size:0.75rem; font-weight:700; display:block;">対象患者 *</label>
           <select id="loanPatientSelect" required style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
@@ -797,6 +806,17 @@
             <input type="text" id="loanVendorName" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
           </div>
         </div>
+        <div id="loanBillingGroup" style="display:none;">
+          <label style="font-size:0.75rem; font-weight:700; display:block;">請求区分</label>
+          <select id="loanBillingType" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
+            <option value="NONE">なし</option>
+            <option value="PATIENT_BILLING">患者請求あり（病院借上げ→患者請求）</option>
+          </select>
+        </div>
+        <div id="loanRentalFeeGroup" style="display:none;">
+          <label style="font-size:0.75rem; font-weight:700; display:block;">レンタル料目安（任意）</label>
+          <input type="text" id="loanRentalFee" placeholder="月額 3,000円 / 1日 100円" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px;">
+        </div>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
           <div>
             <label style="font-size:0.75rem; font-weight:700; display:block;">貸出日 *</label>
@@ -813,7 +833,7 @@
         </div>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
           <button type="button" id="btnCloseLoanModal" style="padding:6px 12px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:4px; cursor:pointer;">閉じる</button>
-          <button type="submit" style="padding:6px 16px; background:#0284c7; color:#fff; border:none; border-radius:4px; cursor:pointer; font-weight:700;">登録</button>
+          <button type="submit" id="btnSubmitLoanForm" style="padding:6px 16px; background:#0284c7; color:#fff; border:none; border-radius:4px; cursor:pointer; font-weight:700;">登録</button>
         </div>
       </form>
     </div>
