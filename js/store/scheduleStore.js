@@ -7,6 +7,7 @@ import { storageGet, storageKeys } from '../core/storageAdapter.js';
 import { writeStorageItem } from './storageWrite.js';
 import { getPatientById } from './patientStore.js';
 import { calculatePatientDeadlines } from '../core/deadlineCalc.js';
+import { isInpatientOnDate } from '../core/hospitalizationUtils.js';
 import { appendAuditLog, AUDIT_CATEGORY, AUDIT_ACTION } from './auditLogStore.js';
 
 export function isNonPatientBlock(item) {
@@ -657,7 +658,7 @@ export function aggregateFromAppSchedule(year, month) {
         entry.slots.push({ date: dayStr, therapist: tId, slotId, units: u, billingPlan: item.billingPlan });
         dailyBreakdown[day].totalUnits += u;
 
-        if (entry.patient.category === 'INPATIENT') dailyBreakdown[day].inpatients += u;
+        if (isInpatientOnDate(entry.patient, dayStr)) dailyBreakdown[day].inpatients += u;
         else dailyBreakdown[day].outpatients += u;
       });
     });
@@ -670,7 +671,7 @@ export function aggregateFromAppSchedule(year, month) {
         pIds.forEach((pId) => {
           dailyBreakdown[day].analgesiaTotal += 1;
           const p = getPatientById(pId);
-          if (p?.category === 'INPATIENT') dailyBreakdown[day].analgesiaInpatients += 1;
+          if (isInpatientOnDate(p, dayStr)) dailyBreakdown[day].analgesiaInpatients += 1;
           else dailyBreakdown[day].analgesiaOutpatients += 1;
 
           if (!daySeen.has(pId)) {

@@ -15,6 +15,12 @@ import {
   evaluateEarlyBonusPhase
 } from '../core/deadlineCalc.js';
 import { buildDailyUnitsByRole, getTherapistRole } from '../core/therapistRoleUtil.js';
+import {
+  isInpatientOnDate,
+  getEarlyBonusBaseDateOnDate,
+  getHospitalizationsInMonth,
+  getAdmissionsAndDischargesOnDate
+} from '../core/hospitalizationUtils.js';
 import { getPatientById } from '../store/patientStore.js';
 import { getAllTherapists, getTherapistById } from '../store/therapistStore.js';
 import {
@@ -108,6 +114,81 @@ function fmtSlash(dateStr) {
   const s = dateStr.trim();
   if (!s) return '—';
   return s.replace(/-/g, '/');
+}
+
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+function monthDateStr(year, month, day) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * 当月の入院/外来推移ラベル。全日同一なら「入院」「外来」、混在なら重複を省いた遷移。
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {string}
+ */
+export function resolvePatientMonthlyCategoryLabel(patient, year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const seq = [];
+  let prev = '';
+  let sawIn = false;
+  let sawOut = false;
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const label = isInpatientOnDate(patient, monthDateStr(y, m, d)) ? '入院' : '外来';
+    if (label === '入院') sawIn = true;
+    else sawOut = true;
+    if (label !== prev) {
+      seq.push(label);
+      prev = label;
+    }
+  }
+  const core = (sawIn && sawOut) ? seq.join(' → ') : (sawIn ? '入院' : '外来');
+  return patient?.diseaseType === 'ANALGESIA' ? `消炎鎮痛（${core}）` : core;
+}
+
+/**
+ * 当月ヘッダの入院日表示。履歴が空なら従来の admissionDate。
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {string}
+ */
+export function formatPatientMonthlyAdmissionDisplay(patient, year, month) {
+  if (!hasHospitalizationHistory(patient)) {
+    return fmtSlash(patient?.admissionDate || '');
+  }
+  const stays = getHospitalizationsInMonth(patient, year, month);
+  if (!stays.length) return '—';
+  return stays.map((h) => {
+    const start = fmtSlash(h.admissionDate);
+    const end = h.dischargeDate ? fmtSlash(h.dischargeDate) : '入院中';
+    return `${start}〜${end}`;
+  }).join(' / ');
+}
+
+/**
+ * 当月に非消炎の入院日があるか（早期加算KPI用）
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {string} 最初の入院日。なければ空文字
+ */
+export function findFirstInpatientDayInMonth(patient, year, month) {
+  if (patient?.diseaseType === 'ANALGESIA') return '';
+  const y = Number(year);
+  const m = Number(month);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const dateStr = monthDateStr(y, m, d);
+    if (isInpatientOnDate(patient, dateStr)) return dateStr;
+  }
+  return '';
 }
 
 /**
@@ -221,7 +302,7 @@ function fmtMdCompact(dateStr) {
  *   totalEarly2Units: number
  * }}
  */
-function collectLocalPlanAndEarlySplit(patient, slots, daysInMonth) {
+export function collectLocalPlanAndEarlySplit(patient, slots, daysInMonth) {
   const days = Math.max(1, Number(daysInMonth) || 31);
   /** @type {number[]} */
   const dailyEarly1Units = Array(days + 1).fill(0);
@@ -234,10 +315,8 @@ function collectLocalPlanAndEarlySplit(patient, slots, daysInMonth) {
   const planEntries = [];
   const seenPlanKey = new Set();
 
-  const isInpatient = patient?.category === 'INPATIENT';
   const isAnalgesiaPatient = patient?.diseaseType === 'ANALGESIA';
-  // 画面集計・getEarlyBaseDate と同一: 前医入院日 ＞ 当院入院日
-  const earlyBase = patient?.priorAdmissionDate || patient?.admissionDate || '';
+  const useHistoryEarlyBase = hasHospitalizationHistory(patient);
 
   (Array.isArray(slots) ? slots : []).forEach((s) => {
     if (!s || !s.date) return;
@@ -253,10 +332,15 @@ function collectLocalPlanAndEarlySplit(patient, slots, daysInMonth) {
       }
     }
 
-    // ② 早期加算Ⅰ/Ⅱ（入院・非消炎・単位>0 のみ）
-    if (!isInpatient || isAnalgesiaPatient || s.isAnalgesia) return;
+    // ② 早期加算Ⅰ/Ⅱ（実施日が入院・非消炎・単位>0 のみ）
+    if (isAnalgesiaPatient || s.isAnalgesia) return;
+    if (!isInpatientOnDate(patient, s.date)) return;
     const u = Number(s.units || s.unit || 0);
-    if (u <= 0 || !earlyBase) return;
+    if (u <= 0) return;
+    const earlyBase = useHistoryEarlyBase
+      ? getEarlyBonusBaseDateOnDate(patient, s.date)
+      : (patient?.priorAdmissionDate || patient?.admissionDate || '');
+    if (!earlyBase) return;
     const dayNum = Number(String(s.date).slice(8, 10));
     if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > days) return;
 
@@ -314,6 +398,28 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
     return;
   }
 
+  const html = buildPatientMonthlyReportHtml(patient, y, m, aggregated);
+  const printWindow = window.open('', '_blank', 'width=1200,height=850');
+  if (!printWindow) {
+    showToast('印刷ポップアップがブロックされました。ブラウザ設定をご確認ください。', 'warn');
+    return;
+  }
+  printWindow.document.write(html);
+  printWindow.document.close();
+  showToast(`${patient.name} 様の ${y}年${m}月 実績表を印刷します`, 'success');
+}
+
+/**
+ * 個人月間実績表の HTML を組み立てる（印刷ウィンドウ非依存）
+ * @param {object} patient
+ * @param {number} y
+ * @param {number} m
+ * @param {object} aggregated
+ * @returns {string}
+ */
+export function buildPatientMonthlyReportHtml(patient, y, m, aggregated) {
+  const pId = String(patient?.id || '');
+  const entry = aggregated?.patientMap?.[pId];
   const daysInMonth = aggregated?.daysInMonth || new Date(y, m, 0).getDate();
   // 帳票の単位表示は個別リハ専用値のみ使用（dailyUnits は消炎専任時に来院フラグ1が入る互換値のため使わない）
   const dailyReha = Array.isArray(entry?.dailyRehaUnits)
@@ -352,8 +458,7 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const totalDialysisCount = facilityBilling.totalDialysisCount;
 
   const isAnalgesia = patient.diseaseType === 'ANALGESIA';
-  const isOut = patient.category === 'OUTPATIENT';
-  const catLabel = isAnalgesia ? '消炎鎮痛' : (isOut ? '外来' : '入院');
+  const catLabel = resolvePatientMonthlyCategoryLabel(patient, y, m);
   const diseaseRule = REHA_RULES.LIMIT_DAYS[patient.diseaseType] || REHA_RULES.LIMIT_DAYS.LOCOMOTIVE;
   const diseaseLabel = diseaseRule?.label || diseaseRule?.fullName || patient.diseaseType || '-';
   const standardDays = diseaseRule?.days;
@@ -362,9 +467,18 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const exitDate = patient.exitDate || patient.plannedDischargeDate || patient.discontinuedDate || patient.endDate || '';
   const admissionDate = patient.admissionDate || '';
   const onsetDate = patient.onsetDate || '';
-  const earlyStartDate = patient.priorAdmissionDate || patient.admissionDate || '';
   const monthEnd = `${y}-${String(m).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+  const firstInpatientDay = findFirstInpatientDayInMonth(patient, y, m);
+  const hasInpatientDay = Boolean(firstInpatientDay);
+  const earlyRefDate = firstInpatientDay || monthEnd;
   const deadlines = calculatePatientDeadlines(patient, monthEnd);
+  const earlyDeadlines = calculatePatientDeadlines(patient, earlyRefDate);
+  const earlyStartDate = hasHospitalizationHistory(patient)
+    ? (earlyDeadlines.earlyStartDateStr || '')
+    : (patient.priorAdmissionDate || patient.admissionDate || '');
+  const admissionDisplay = formatPatientMonthlyAdmissionDisplay(patient, y, m);
+  const showHospDayMarks = hasHospitalizationHistory(patient)
+    || catLabel.includes(' → ');
 
   const careInsuranceDisplay = resolveCareInsuranceDisplay(patient);
   const planStatusLabel = resolvePlanStatusLabel(patient);
@@ -403,12 +517,12 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const earlyP2Pts = REHA_RULES.EARLY_BONUS?.PHASE_2?.points ?? 25;
   let early1Display = '—';
   let early2Display = '—';
-  if (isOut || isAnalgesia) {
+  if (isAnalgesia || !hasInpatientDay) {
     early1Display = '対象外（外来/消炎）';
     early2Display = '対象外（外来/消炎）';
-  } else if (deadlines.earlyPhase1EndDateStr || deadlines.earlyPhase2EndDateStr) {
-    early1Display = `${fmtSlash(deadlines.earlyPhase1EndDateStr)}（Ⅰ:〜${earlyP1Days}日・${earlyP1Pts}点）`;
-    early2Display = `${fmtSlash(deadlines.earlyPhase2EndDateStr)}（Ⅱ:〜${earlyP2Days}日・${earlyP2Pts}点）`;
+  } else if (earlyDeadlines.earlyPhase1EndDateStr || earlyDeadlines.earlyPhase2EndDateStr) {
+    early1Display = `${fmtSlash(earlyDeadlines.earlyPhase1EndDateStr)}（Ⅰ:〜${earlyP1Days}日・${earlyP1Pts}点）`;
+    early2Display = `${fmtSlash(earlyDeadlines.earlyPhase2EndDateStr)}（Ⅱ:〜${earlyP2Days}日・${earlyP2Pts}点）`;
   } else if (!earlyStartDate && !admissionDate) {
     early1Display = '起算日未設定';
     early2Display = '起算日未設定';
@@ -430,9 +544,18 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
     const dow = dt.getDay();
     const isSun = dow === 0;
     const isSat = dow === 6;
-    const cls = isSun ? 'sun' : (isSat ? 'sat' : '');
-    dayHeaderCells += `<th class="${cls}">${d}</th>`;
-    dowRowCells += `<td class="dow ${cls}">${dowLabels[dow]}</td>`;
+    const dateStr = monthDateStr(y, m, d);
+    const flags = showHospDayMarks ? getAdmissionsAndDischargesOnDate(patient, dateStr) : null;
+    const inHosp = showHospDayMarks && isInpatientOnDate(patient, dateStr);
+    const hospCls = [
+      isSun ? 'sun' : (isSat ? 'sat' : ''),
+      inHosp ? 'hosp-in' : '',
+      flags?.isAdmissionDay ? 'hosp-adm' : '',
+      flags?.isDischargeDay ? 'hosp-dis' : ''
+    ].filter(Boolean).join(' ');
+    const marks = `${flags?.isAdmissionDay ? '<span class="hosp-mark">入</span>' : ''}${flags?.isDischargeDay ? '<span class="hosp-mark dis">退</span>' : ''}`;
+    dayHeaderCells += `<th class="${hospCls}">${d}${marks}</th>`;
+    dowRowCells += `<td class="dow ${isSun ? 'sun' : (isSat ? 'sat' : '')}">${dowLabels[dow]}</td>`;
   }
   for (let d = daysInMonth + 1; d <= 31; d += 1) {
     dayHeaderCells += '<th class="empty-day">-</th>';
@@ -488,16 +611,20 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
     const afterExit = exitMonthMatch && exitDay > 0 && d > exitDay;
     const onExit = exitMonthMatch && exitDay > 0 && d === exitDay;
     const cellCls = afterExit ? 'after-exit' : (onExit ? 'on-exit' : '');
+    const dateStr = monthDateStr(y, m, d);
+    const hospDayCls = (showHospDayMarks && !cellCls && isInpatientOnDate(patient, dateStr)) ? 'hosp-in' : '';
     // 維持期減算対象日（満了翌日以降）: PT/OT/ST/総計のみ薄橙。退院後・退院日の既存色が優先
     const maintCls = (!cellCls && maintReducedFromDay > 0 && d >= maintReducedFromDay) ? 'maint' : '';
-    ptCells += `<td class="${cellCls || maintCls}">${ptU > 0 ? `<strong class="pt">${ptU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    otCells += `<td class="${cellCls || maintCls}">${otU > 0 ? `<strong class="ot">${otU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    stCells += `<td class="${cellCls || maintCls}">${stU > 0 ? `<strong class="st">${stU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    totalCells += `<td class="${cellCls || maintCls}">${totU > 0 ? `<strong>${totU}</strong>` : '<span class="dash">-</span>'}</td>`;
-    early1Cells += `<td class="${cellCls}">${e1 > 0 ? `<strong class="early1">${e1}</strong>` : '<span class="dash">-</span>'}</td>`;
-    early2Cells += `<td class="${cellCls}">${e2 > 0 ? `<strong class="early2">${e2}</strong>` : '<span class="dash">-</span>'}</td>`;
-    analgesiaCells += `<td class="${cellCls}">${au > 0 ? '<strong class="analg">●</strong>' : '<span class="dash">-</span>'}</td>`;
-    dialysisCells += `<td class="${cellCls}">${hasDialysisDay ? '<strong class="dialysis" style="color:#2563eb;">⚡</strong>' : '<span class="dash">-</span>'}</td>`;
+    const unitCls = cellCls || maintCls || hospDayCls;
+    const otherCls = cellCls || hospDayCls;
+    ptCells += `<td class="${unitCls}">${ptU > 0 ? `<strong class="pt">${ptU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    otCells += `<td class="${unitCls}">${otU > 0 ? `<strong class="ot">${otU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    stCells += `<td class="${unitCls}">${stU > 0 ? `<strong class="st">${stU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    totalCells += `<td class="${unitCls}">${totU > 0 ? `<strong>${totU}</strong>` : '<span class="dash">-</span>'}</td>`;
+    early1Cells += `<td class="${otherCls}">${e1 > 0 ? `<strong class="early1">${e1}</strong>` : '<span class="dash">-</span>'}</td>`;
+    early2Cells += `<td class="${otherCls}">${e2 > 0 ? `<strong class="early2">${e2}</strong>` : '<span class="dash">-</span>'}</td>`;
+    analgesiaCells += `<td class="${otherCls}">${au > 0 ? '<strong class="analg">●</strong>' : '<span class="dash">-</span>'}</td>`;
+    dialysisCells += `<td class="${otherCls}">${hasDialysisDay ? '<strong class="dialysis" style="color:#2563eb;">⚡</strong>' : '<span class="dash">-</span>'}</td>`;
   }
 
   const dialysisMatrixRow = hasDialysis ? `
@@ -616,12 +743,6 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
   const printedAt = new Date();
   const printedStr = `${printedAt.getFullYear()}/${String(printedAt.getMonth() + 1).padStart(2, '0')}/${String(printedAt.getDate()).padStart(2, '0')} ${String(printedAt.getHours()).padStart(2, '0')}:${String(printedAt.getMinutes()).padStart(2, '0')}`;
   const operatorLabel = formatOperatorLabel();
-
-  const printWindow = window.open('', '_blank', 'width=1200,height=850');
-  if (!printWindow) {
-    showToast('印刷ポップアップがブロックされました。ブラウザ設定をご確認ください。', 'warn');
-    return;
-  }
 
   const html = `<!DOCTYPE html>
 <html lang="ja">
@@ -871,6 +992,19 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
     }
     .matrix td.on-exit { background: #ffedd5 !important; }
     .matrix td.after-exit { background: #f1f5f9 !important; color: #94a3b8; }
+    .matrix td.hosp-in { background: #fffbeb; }
+    .matrix th.hosp-in { box-shadow: inset 0 -2px 0 #fbbf24; }
+    .matrix th .hosp-mark {
+      display: inline-block;
+      margin-left: 1px;
+      font-size: 6pt;
+      font-weight: 800;
+      color: #fde68a;
+      line-height: 1;
+    }
+    .matrix th .hosp-mark.dis { color: #fdba74; }
+    .matrix th.sat .hosp-mark, .matrix th.sun .hosp-mark { color: #b45309; }
+    .matrix th.sat .hosp-mark.dis, .matrix th.sun .hosp-mark.dis { color: #c2410c; }
     .matrix .dash { color: #cbd5e1; font-weight: 400; }
     .matrix .early1 { color: #6d28d9; }
     .matrix .early2 { color: #047857; }
@@ -1021,7 +1155,7 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
       </div>
       <div class="cell">
         <div class="label">入院日</div>
-        <div class="value">${fmtSlash(admissionDate)}</div>
+        <div class="value">${sanitizeHtml(admissionDisplay)}</div>
       </div>
       <div class="cell">
         <div class="label">発症日・手術日（起算）</div>
@@ -1164,7 +1298,6 @@ export async function printPatientMonthlyReport(patientId, year, month, preAggre
 </body>
 </html>`;
 
-  printWindow.document.write(html);
-  printWindow.document.close();
-  showToast(`${patient.name} 様の ${y}年${m}月 実績表を印刷します`, 'success');
+
+  return html;
 }

@@ -5,9 +5,13 @@ import { REHA_RULES, TIME_SLOTS, ORTHOTICS_RULES } from '../config/rules.js';
 import { isFeatureEnabled } from '../config/facilityConfig.js';
 import { isAfternoonSlot } from '../core/timeSlotGenerator.js';
 import { evaluateEarlyBonusPhase, getDailyBasePoints } from '../core/deadlineCalc.js';
-import { getEarlyBaseDate } from './sheetUtils.js';
+import {
+  isInpatientOnDate,
+  getEarlyBonusBaseDateOnDate,
+  getAdmissionsAndDischargesOnDate
+} from '../core/hospitalizationUtils.js';
 import { getDailySchedule } from '../store/scheduleStore.js';
-import { getPatientById } from '../store/patientStore.js';
+import { getPatientById, getAllPatients } from '../store/patientStore.js';
 import { getAllTherapists, THERAPIST_STATUS } from '../store/therapistStore.js';
 import { getAssistantSettings } from '../store/assistantStore.js';
 
@@ -20,6 +24,132 @@ function resolveOrthoticsType(typeCode) {
   const found = (ORTHOTICS_RULES.TYPES || []).find((t) => t.code === typeCode);
   if (found) return { label: found.label, points: Number(found.points) || 0 };
   return { label: String(typeCode || '装具'), points: 0 };
+}
+
+function emptyDiaryBreakdown() {
+  return {
+    IN: {
+      LOCOMOTIVE: { u: 0, p: new Set(), yen: 0 },
+      CEREBROVASCULAR: { u: 0, p: new Set(), yen: 0 },
+      DISUSE: { u: 0, p: new Set(), yen: 0 },
+      earlyYen: 0
+    },
+    OUT: {
+      LOCOMOTIVE: { u: 0, p: new Set(), yen: 0 },
+      CEREBROVASCULAR: { u: 0, p: new Set(), yen: 0 },
+      DISUSE: { u: 0, p: new Set(), yen: 0 }
+    }
+  };
+}
+
+/**
+ * 指定日の入院・退院を記事欄用に「入院: 氏名 / 退院: 氏名」へまとめる
+ * @param {string} dateStr
+ * @returns {string}
+ */
+export function buildDiaryAdmissionDischargeNote(dateStr) {
+  const admissionNames = [];
+  const dischargeNames = [];
+  const seenAdmission = new Set();
+  const seenDischarge = new Set();
+
+  getAllPatients(true).forEach((p) => {
+    if (!p) return;
+    const flags = getAdmissionsAndDischargesOnDate(p, dateStr);
+    const name = String(p.name || p.id || '').trim();
+    if (!name) return;
+    if (flags.isAdmissionDay && !seenAdmission.has(name)) {
+      seenAdmission.add(name);
+      admissionNames.push(name);
+    }
+    if (flags.isDischargeDay && !seenDischarge.has(name)) {
+      seenDischarge.add(name);
+      dischargeNames.push(name);
+    }
+  });
+
+  const parts = [];
+  if (admissionNames.length) parts.push(`入院: ${admissionNames.join('、')}`);
+  if (dischargeNames.length) parts.push(`退院: ${dischargeNames.join('、')}`);
+  return parts.join(' / ');
+}
+
+/**
+ * 記事欄の既存行を維持したまま入退院行を足す
+ * @param {{ autoNoteText?: string, hospNoteText?: string, orthoticsNoteLines?: string[] }} input
+ * @returns {Array<{ text: string, bold: boolean }>}
+ */
+export function buildDiaryNoteBodyRows(input = {}) {
+  const autoNoteText = String(input.autoNoteText || '');
+  const hospNoteText = String(input.hospNoteText || '');
+  const orthoticsNoteLines = Array.isArray(input.orthoticsNoteLines) ? input.orthoticsNoteLines : [];
+  const rows = [{ text: autoNoteText, bold: Boolean(autoNoteText) }];
+  if (hospNoteText) rows.push({ text: hospNoteText, bold: true });
+  orthoticsNoteLines.forEach((line) => {
+    rows.push({ text: String(line || ''), bold: false });
+  });
+  while (rows.length < 4) rows.push({ text: '', bold: false });
+  return rows;
+}
+
+/**
+ * 業務日誌の日別入院/外来単位・早期加算円・消炎人数（実施日判定）
+ * @param {string} dateStr
+ * @returns {{
+ *   inUnits: number,
+ *   outUnits: number,
+ *   earlyYen: number,
+ *   aInCount: number,
+ *   aOutCount: number,
+ *   aPatientsCount: number
+ * }}
+ */
+export function summarizeDiaryDayCategories(dateStr) {
+  const schedule = getDailySchedule(dateStr);
+  const activeStaffList = getAllTherapists().filter((t) => t.status !== THERAPIST_STATUS.RETIRED);
+  const breakdown = emptyDiaryBreakdown();
+
+  activeStaffList.forEach((t) => {
+    const slots = schedule[t.id] || {};
+    Object.values(slots).forEach((item) => {
+      if (item?.itemType === 'TASK' || item?.itemType === 'LEAVE' || item?.itemType === 'HOLIDAY' || item?.itemType === 'SPECIAL_LEAVE') return;
+      if (!item?.patientId) return;
+      const p = getPatientById(item.patientId);
+      const u = item.units || 1;
+      const isInput = isInpatientOnDate(p, dateStr);
+      const catKey = isInput ? 'IN' : 'OUT';
+      const dKey = p?.diseaseType in breakdown[catKey] ? p.diseaseType : 'LOCOMOTIVE';
+      const unitPts = getDailyBasePoints(p, dateStr).points
+        || REHA_RULES.LIMIT_DAYS[dKey]?.defaultPoints
+        || 170;
+      breakdown[catKey][dKey].u += u;
+      breakdown[catKey][dKey].p.add(item.patientId);
+      breakdown[catKey][dKey].yen += u * unitPts * 10;
+
+      if (isInput && p && p.diseaseType !== 'ANALGESIA') {
+        const baseEarlyDate = getEarlyBonusBaseDateOnDate(p, dateStr);
+        if (baseEarlyDate) {
+          const ph = evaluateEarlyBonusPhase(baseEarlyDate, dateStr, 'INPATIENT');
+          if (ph.points > 0) {
+            breakdown.IN.earlyYen += ph.points * u * 10;
+          }
+        }
+      }
+    });
+  });
+
+  const aPatients = Object.values(schedule.analgesia || {}).flat();
+  const aInCount = aPatients.filter((id) => isInpatientOnDate(getPatientById(id), dateStr)).length;
+  const inUnits = breakdown.IN.LOCOMOTIVE.u + breakdown.IN.CEREBROVASCULAR.u + breakdown.IN.DISUSE.u;
+  const outUnits = breakdown.OUT.LOCOMOTIVE.u + breakdown.OUT.CEREBROVASCULAR.u + breakdown.OUT.DISUSE.u;
+  return {
+    inUnits,
+    outUnits,
+    earlyYen: breakdown.IN.earlyYen,
+    aInCount,
+    aOutCount: aPatients.length - aInCount,
+    aPatientsCount: aPatients.length
+  };
 }
 
 const STYLES = {
@@ -216,7 +346,7 @@ export function generateDiaryWorkbook(aggregated, targetDay = null) {
             });
           }
 
-          const isInput = p?.category === 'INPATIENT';
+          const isInput = isInpatientOnDate(p, dateStr);
           const catKey = isInput ? 'IN' : 'OUT';
           const dKey = p?.diseaseType in breakdown[catKey] ? p.diseaseType : 'LOCOMOTIVE';
           const unitPts = getDailyBasePoints(p, dateStr).points
@@ -228,10 +358,9 @@ export function generateDiaryWorkbook(aggregated, targetDay = null) {
           breakdown[catKey][dKey].p.add(item.patientId);
           breakdown[catKey][dKey].yen += baseYen;
 
-          // 入院早期加算の算定
-          if (isInput && p) {
-            // getEarlyBaseDate / calculatePatientDeadlines と同一（前医入院日 ＞ 当院入院日）
-            const baseEarlyDate = getEarlyBaseDate(p);
+          // 入院早期加算の算定（実施日の入院期間。消炎は除外）
+          if (isInput && p && p.diseaseType !== 'ANALGESIA') {
+            const baseEarlyDate = getEarlyBonusBaseDateOnDate(p, dateStr);
             if (baseEarlyDate) {
               const ph = evaluateEarlyBonusPhase(baseEarlyDate, dateStr, 'INPATIENT');
               if (ph.points > 0) {
@@ -353,7 +482,7 @@ export function generateDiaryWorkbook(aggregated, targetDay = null) {
     const outTotalYen = breakdown.OUT.LOCOMOTIVE.yen + breakdown.OUT.CEREBROVASCULAR.yen + breakdown.OUT.DISUSE.yen;
 
     const aPatients = Object.values(schedule.analgesia || {}).flat();
-    const aInCount = aPatients.filter((id) => getPatientById(id)?.category === 'INPATIENT').length;
+    const aInCount = aPatients.filter((id) => isInpatientOnDate(getPatientById(id), dateStr)).length;
     const aOutCount = aPatients.length - aInCount;
     const aTotalYen = aPatients.length * 35 * 10;
 
@@ -451,22 +580,17 @@ export function generateDiaryWorkbook(aggregated, targetDay = null) {
         `※ 【装具採型採寸】${r.patientName} 様（${r.typeLabel} ${r.points}点 / 立会: ${r.doctorName} / 担当: ${r.therapistName}）`
       ))
       : [];
-    const noteBodyRowCount = Math.max(4, 1 + orthoticsNoteLines.length);
+    const hospNoteText = buildDiaryAdmissionDischargeNote(dateStr);
+    const noteRows = buildDiaryNoteBodyRows({ autoNoteText, hospNoteText, orthoticsNoteLines });
+    const noteBodyRowCount = noteRows.length;
 
     for (let rOffset = 1; rOffset <= noteBodyRowCount; rOffset++) {
       const nr = noteStartRow + rOffset;
-      let rowText = '';
-      let bold = false;
-      if (rOffset === 1 && autoNoteText) {
-        rowText = autoNoteText;
-        bold = true;
-      } else if (orthoticsNoteLines.length > 0 && rOffset >= 2) {
-        rowText = orthoticsNoteLines[rOffset - 2] || '';
-      }
-      setStyledCell(ws, nr, 0, rowText, {
+      const row = noteRows[rOffset - 1] || { text: '', bold: false };
+      setStyledCell(ws, nr, 0, row.text, {
         border: thinBorder('CBD5E1'),
         fill: { fgColor: { rgb: 'FFFFFF' } },
-        font: { name: 'Meiryo UI', sz: 9.5, color: { rgb: '334155' }, bold },
+        font: { name: 'Meiryo UI', sz: row.text.length > 48 ? 8.5 : 9.5, color: { rgb: '334155' }, bold: row.bold },
         alignment: { vertical: 'center', wrapText: true }
       });
       for (let c = 1; c <= 7; c++) {
@@ -483,7 +607,10 @@ export function generateDiaryWorkbook(aggregated, targetDay = null) {
       else if (r === 1) finalRowHeights[r] = { hpt: 26 };
       else if (r === 2) finalRowHeights[r] = { hpt: 12 };
       else if (r === 3 || r === noteStartRow) finalRowHeights[r] = { hpt: 26 };
-      else if (r > noteStartRow) finalRowHeights[r] = { hpt: 28 };
+      else if (r > noteStartRow) {
+        const noteText = String(ws[window.XLSX.utils.encode_cell({ r, c: 0 })]?.v || '');
+        finalRowHeights[r] = { hpt: noteText.length > 48 ? 36 : 28 };
+      }
       else finalRowHeights[r] = { hpt: 23.5 };
     }
     ws['!rows'] = finalRowHeights;

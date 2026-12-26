@@ -4,6 +4,7 @@
 
 import { REHA_RULES } from '../config/rules.js';
 import { normalizeDateString } from './dataNormalizer.js';
+import { getCategoryOnDate, getEarlyBonusBaseDateOnDate } from './hospitalizationUtils.js';
 
 /**
  * 日付オブジェクトまたは文字列を、時刻を切り捨てたローカルDateに変換する
@@ -202,8 +203,14 @@ export function evaluateEarlyBonusPhase(admissionOrStart, sessionDate, category 
 export function calculatePatientDeadlines(patient, baseDate = new Date()) {
   const disease = REHA_RULES.LIMIT_DAYS[patient?.diseaseType] || REHA_RULES.LIMIT_DAYS.ANALGESIA;
   const startDateStr = patient?.onsetDate || patient?.admissionDate || '';
-  // 早期加算: 前医入院日（転院）＞ 当院入院日。疾患別上限（onsetDate）とは独立
-  const earlyStartStr = patient?.priorAdmissionDate || patient?.admissionDate || '';
+  const refDateStr = normalizeDateString(baseDate);
+  const hasHospitalizationHistory = Array.isArray(patient?.hospitalizations)
+    && patient.hospitalizations.length > 0;
+  // 早期加算: 履歴がある日は実施日の入院期間から起算。履歴なしは従来どおり前医入院日 ＞ 当院入院日
+  const earlyStartStr = hasHospitalizationHistory
+    ? getEarlyBonusBaseDateOnDate(patient, refDateStr)
+    : (patient?.priorAdmissionDate || patient?.admissionDate || '');
+  const categoryOnDate = getCategoryOnDate(patient, refDateStr);
 
   let limitDateStr = '';
   let remainingDays = null;
@@ -221,7 +228,7 @@ export function calculatePatientDeadlines(patient, baseDate = new Date()) {
     }
   }
 
-  const earlyBonus = evaluateEarlyBonusPhase(earlyStartStr, baseDate, patient?.category);
+  const earlyBonus = evaluateEarlyBonusPhase(earlyStartStr, baseDate, categoryOnDate);
   const earlyDeadlines = getEarlyBonusDeadlineDates(earlyStartStr);
 
   let plan2TransitionDateStr = '';
