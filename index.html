@@ -721,11 +721,23 @@
           <small style="display:block; margin-top:3px; font-size:0.7rem; color:#64748b;">※早期加算（1〜14日）は「前医入院日」が入力されていればそちらを優先し、未入力時は「当院入院日」から起算します。疾患別リハ上限日数の起算（発症/手術日）には影響しません。</small>
         </div>
 
+        <!-- 入退院履歴（複数回・再外来対応） -->
+        <div id="patientHospitalizationSection" style="padding:8px; border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc;">
+          <div style="font-size:0.75rem; font-weight:700; color:#0f172a; margin-bottom:4px;">入退院履歴（複数回・再外来対応）</div>
+          <small style="display:block; margin-bottom:8px; font-size:0.7rem; color:#64748b;">入院日は必須、退院日が空欄なら入院中です。※現在の区分・入院日と合わせて保存してください。</small>
+          <div id="patientHospitalizationList" style="display:flex; flex-direction:column; gap:8px;"></div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+            <button type="button" id="btnAddHospitalization" style="padding:5px 10px; background:#fff; border:1px solid #0284c7; color:#0369a1; border-radius:4px; cursor:pointer; font-size:0.75rem; font-weight:700;">＋ 入退院を追加</button>
+            <button type="button" id="btnImportHospitalizationFromAdmission" style="padding:5px 10px; background:#fff; border:1px solid #64748b; color:#334155; border-radius:4px; cursor:pointer; font-size:0.75rem; font-weight:700;">現在の入院日から1行取り込む</button>
+          </div>
+        </div>
+
         <!-- 終了・退院日（Excel個別リハ「退」マーク・翌日以降グレーアウト連動） -->
         <div class="form-group" id="patientExitDateGroup">
           <label for="patientFormExitDate" class="form-label" style="font-size:0.75rem; font-weight:700; display:block; color:#9a3412;">📅 終了・退院日</label>
           <input type="date" id="patientFormExitDate" class="form-input" style="width:100%; padding:6px; border:1px solid #fdba74; border-radius:4px; background:#fff7ed;">
           <small class="form-hint" style="color:#64748b; font-size:0.75rem; display:block; margin-top:3px;">※退院日またはリハビリ終了・中止日。設定するとExcelの該当日に「退」が印字され、翌日以降がグレーアウトされます。</small>
+          <small class="form-hint" style="color:#9a3412; font-size:0.75rem; display:block; margin-top:3px;">※ 当院リハの完全終了・中止日です。退院後も外来で通う場合は空欄にし、上の『入退院履歴』に退院日を入力してください。</small>
         </div>
 
         <!-- ドロップ即配置の既定単位 -->

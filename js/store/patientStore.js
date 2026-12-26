@@ -5,6 +5,9 @@
 import {
   normalizeString, normalizePatientId, normalizeDateString, normalizeToKatakana
 } from '../core/dataNormalizer.js';
+import {
+  normalizeHospitalizations, validateHospitalizations
+} from '../core/hospitalizationUtils.js';
 import { storageGet } from '../core/storageAdapter.js';
 import { writeStorageItem } from './storageWrite.js';
 import { appendAuditLog, AUDIT_CATEGORY, AUDIT_ACTION } from './auditLogStore.js';
@@ -214,7 +217,7 @@ export function getAllPatients(includeDiscontinued = true) {
         || p.plannedDischargeDate
         || p.dischargeDate
         || '';
-      return {
+      const next = {
         ...p,
         status: p.status || PATIENT_STATUS.ACTIVE,
         defaultUnits,
@@ -224,6 +227,11 @@ export function getAllPatients(includeDiscontinued = true) {
         // 主担当: 旧キーのみのデータは mainTherapistId へ補完（1キー統一）
         mainTherapistId: resolveMainTherapistIdFromPatient(p)
       };
+      // 配列がある既存レコードだけ正規化。未定義の旧データへ空配列は付けない
+      if (Array.isArray(p.hospitalizations)) {
+        next.hospitalizations = normalizeHospitalizations(p.hospitalizations);
+      }
+      return next;
     });
 
     if (includeDiscontinued) return normalized;
@@ -286,6 +294,24 @@ export function upsertPatient(rawData) {
     ?? ''
   );
 
+  // 入退院履歴: 未指定の部分更新は既存を保持。配列が渡されたときだけ検証・正規化して保存
+  let hospitalizations;
+  const hospitalizationsSpecified = Object.prototype.hasOwnProperty.call(rawData, 'hospitalizations')
+    && rawData.hospitalizations !== undefined;
+  if (!hospitalizationsSpecified) {
+    if (prev && Array.isArray(prev.hospitalizations)) {
+      hospitalizations = prev.hospitalizations;
+    }
+  } else if (Array.isArray(rawData.hospitalizations)) {
+    const checked = validateHospitalizations(rawData.hospitalizations);
+    if (!checked.valid) {
+      return { success: false, message: checked.errors.join(' / ') || '入退院履歴が不正です。' };
+    }
+    hospitalizations = checked.normalized;
+  } else {
+    return { success: false, message: '入退院履歴の形式が不正です。' };
+  }
+
   const cleanPatient = {
     id,
     name,
@@ -319,6 +345,9 @@ export function upsertPatient(rawData) {
     notes: normalizeString(rawData.notes || ''),
     mainTherapistId
   };
+  if (hospitalizations !== undefined) {
+    cleanPatient.hospitalizations = hospitalizations;
+  }
 
   if (existingIndex >= 0) list[existingIndex] = cleanPatient;
   else list.push(cleanPatient);

@@ -5,6 +5,9 @@
 import { sanitizeHtml, normalizeToKatakana } from '../core/dataNormalizer.js';
 import { calculatePatientDeadlines } from '../core/deadlineCalc.js';
 import {
+  normalizeHospitalizations, validateHospitalizations
+} from '../core/hospitalizationUtils.js';
+import {
   getPatientById, upsertPatient, deletePatient, searchPatients,
   PATIENT_STATUS, evaluatePatientStatus, shouldOfferPlanStatusReset
 } from '../store/patientStore.js';
@@ -21,6 +24,10 @@ const HOME_VISIT_NOT_LAUNCHED_MESSAGE =
 
 let editingPatientId = null;
 let patientSortKey = 'ID_ASC';
+/** @type {Array<{ id: string, admissionDate: string, dischargeDate: string, priorAdmissionDate: string, note: string }>} */
+let editingHospitalizations = [];
+let editingHadHospitalizationsField = false;
+let hospitalizationsTouched = false;
 
 export function initPatientView() {
   const searchInput = document.getElementById('patientSearchInput');
@@ -517,6 +524,81 @@ async function openHomeVisitPdf() {
   }
 }
 
+function newHospitalizationId() {
+  return `HOSP-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function emptyHospitalizationRow() {
+  return {
+    id: newHospitalizationId(),
+    admissionDate: '',
+    dischargeDate: '',
+    priorAdmissionDate: '',
+    note: ''
+  };
+}
+
+function readHospitalizationsFromDom() {
+  const listEl = document.getElementById('patientHospitalizationList');
+  if (!listEl) return [];
+  return [...listEl.querySelectorAll('[data-hosp-row]')].map((row) => ({
+    id: row.getAttribute('data-hosp-id') || '',
+    admissionDate: row.querySelector('[data-hosp-field="admissionDate"]')?.value || '',
+    dischargeDate: row.querySelector('[data-hosp-field="dischargeDate"]')?.value || '',
+    priorAdmissionDate: row.querySelector('[data-hosp-field="priorAdmissionDate"]')?.value || '',
+    note: row.querySelector('[data-hosp-field="note"]')?.value || ''
+  }));
+}
+
+function syncHospitalizationsFromDom() {
+  editingHospitalizations = readHospitalizationsFromDom();
+}
+
+function renderHospitalizationRows() {
+  const listEl = document.getElementById('patientHospitalizationList');
+  if (!listEl) return;
+
+  if (editingHospitalizations.length === 0) {
+    listEl.innerHTML = '<div style="font-size:0.72rem; color:#94a3b8; padding:4px 0;">履歴はまだありません</div>';
+    return;
+  }
+
+  listEl.innerHTML = editingHospitalizations.map((h, idx) => {
+    const openStay = !h.dischargeDate;
+    return `
+      <div data-hosp-row data-hosp-id="${sanitizeHtml(h.id || '')}" style="background:#fff; border:1px solid #e2e8f0; border-radius:6px; padding:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:0.72rem; font-weight:700; color:#334155;">履歴 ${idx + 1}${openStay ? '（入院中）' : ''}</span>
+          <button type="button" data-hosp-action="delete" style="padding:2px 8px; background:#fff; border:1px solid #ef4444; color:#ef4444; border-radius:4px; cursor:pointer; font-size:0.7rem;">削除</button>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
+          <div>
+            <label style="font-size:0.68rem; font-weight:700; display:block;">入院日 *</label>
+            <input type="date" data-hosp-field="admissionDate" value="${sanitizeHtml(h.admissionDate || '')}" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:4px;">
+          </div>
+          <div>
+            <label style="font-size:0.68rem; font-weight:700; display:block;">退院日（空欄＝入院中）</label>
+            <input type="date" data-hosp-field="dischargeDate" value="${sanitizeHtml(h.dischargeDate || '')}" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:4px;">
+          </div>
+          <div>
+            <label style="font-size:0.68rem; font-weight:700; display:block;">前医入院日（任意）</label>
+            <input type="date" data-hosp-field="priorAdmissionDate" value="${sanitizeHtml(h.priorAdmissionDate || '')}" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:4px;">
+          </div>
+          <div>
+            <label style="font-size:0.68rem; font-weight:700; display:block;">メモ（任意）</label>
+            <input type="text" data-hosp-field="note" value="${sanitizeHtml(h.note || '')}" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:4px;">
+          </div>
+        </div>
+        ${openStay ? '<button type="button" data-hosp-action="discharge-outpatient" style="margin-top:6px; padding:4px 8px; background:#eff6ff; border:1px solid #93c5fd; color:#1d4ed8; border-radius:4px; cursor:pointer; font-size:0.72rem; font-weight:700;">退院 → 再外来にする</button>' : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+function markHospitalizationsTouched() {
+  hospitalizationsTouched = true;
+}
+
 function setupPatientModalListeners() {
   const modal = document.getElementById('modalPatientEdit');
   const btnClose = document.getElementById('btnClosePatientModal');
@@ -524,8 +606,83 @@ function setupPatientModalListeners() {
   const form = document.getElementById('patientEditForm');
   const statusSelect = document.getElementById('patientFormStatus');
   const exitDateInput = document.getElementById('patientFormExitDate');
+  const hospList = document.getElementById('patientHospitalizationList');
 
   btnClose?.addEventListener('click', () => modal.classList.remove('active'));
+
+  document.getElementById('btnAddHospitalization')?.addEventListener('click', () => {
+    syncHospitalizationsFromDom();
+    editingHospitalizations.push(emptyHospitalizationRow());
+    markHospitalizationsTouched();
+    renderHospitalizationRows();
+  });
+
+  document.getElementById('btnImportHospitalizationFromAdmission')?.addEventListener('click', () => {
+    syncHospitalizationsFromDom();
+    const admissionDate = document.getElementById('patientFormAdmissionDate')?.value || '';
+    if (!admissionDate) {
+      showToast('当院入院日が入っていないため取り込めません', 'warn');
+      return;
+    }
+    if (editingHospitalizations.some((h) => h.admissionDate === admissionDate)) {
+      showToast('同じ入院日の履歴が既にあります', 'warn');
+      return;
+    }
+    editingHospitalizations.push({
+      id: newHospitalizationId(),
+      admissionDate,
+      dischargeDate: '',
+      priorAdmissionDate: document.getElementById('patientFormPriorAdmissionDate')?.value || '',
+      note: ''
+    });
+    markHospitalizationsTouched();
+    renderHospitalizationRows();
+  });
+
+  hospList?.addEventListener('input', () => {
+    syncHospitalizationsFromDom();
+    markHospitalizationsTouched();
+  });
+  hospList?.addEventListener('change', () => {
+    syncHospitalizationsFromDom();
+    markHospitalizationsTouched();
+    renderHospitalizationRows();
+  });
+
+  hospList?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-hosp-action]');
+    if (!btn) return;
+    const row = btn.closest('[data-hosp-row]');
+    if (!row) return;
+    const hospId = row.getAttribute('data-hosp-id') || '';
+    syncHospitalizationsFromDom();
+    const idx = editingHospitalizations.findIndex((h) => h.id === hospId);
+    if (idx < 0) return;
+
+    if (btn.getAttribute('data-hosp-action') === 'delete') {
+      if (!window.confirm('この入退院履歴を削除しますか？')) return;
+      editingHospitalizations.splice(idx, 1);
+      markHospitalizationsTouched();
+      renderHospitalizationRows();
+      return;
+    }
+
+    if (btn.getAttribute('data-hosp-action') === 'discharge-outpatient') {
+      if (!window.confirm('この入院を退院にし、患者区分を外来へ切り替えます。終了・中止日は変更しません。よろしいですか？')) return;
+      editingHospitalizations[idx] = {
+        ...editingHospitalizations[idx],
+        dischargeDate: todayYmd()
+      };
+      markHospitalizationsTouched();
+      const categorySelect = document.getElementById('patientFormCategory');
+      if (categorySelect) categorySelect.value = 'OUTPATIENT';
+      if (statusSelect) {
+        statusSelect.value = PATIENT_STATUS.ACTIVE;
+        syncStatusSelectStyle(statusSelect);
+      }
+      renderHospitalizationRows();
+    }
+  });
 
   document.getElementById('btnCreateHomeVisitReport')?.addEventListener('click', () => {
     if (editingPatientId) launchHomeVisitReport(editingPatientId);
@@ -617,6 +774,25 @@ function setupPatientModalListeners() {
       notes: document.getElementById('patientFormNotes').value,
       mainTherapistId: document.getElementById('patientFormMainTherapistId')?.value || ''
     };
+
+    syncHospitalizationsFromDom();
+    const shouldSaveHospitalizations = hospitalizationsTouched
+      || editingHadHospitalizationsField
+      || editingHospitalizations.length > 0;
+    if (shouldSaveHospitalizations) {
+      const checked = validateHospitalizations(editingHospitalizations);
+      if (!checked.valid) {
+        showToast(checked.errors.join(' / ') || '入退院履歴を確認してください', 'error');
+        return;
+      }
+      if (checked.warnings.length > 0) {
+        const proceed = window.confirm(
+          `${checked.warnings.join('\n')}\n\nこのまま保存しますか？`
+        );
+        if (!proceed) return;
+      }
+      rawData.hospitalizations = checked.normalized;
+    }
 
     // 既存患者で起算日・疾患区分が変わった場合: 総合実施計画書の算定状態を未算定（評価1初回）へリセットするか確認
     if (shouldOfferPlanStatusReset(editingPatientId ? getPatientById(editingPatientId) : null, rawData)) {
@@ -750,6 +926,16 @@ function openPatientModal(patientId) {
   }
   document.getElementById('patientFormNotes').value = p ? (p.notes || '') : '';
   fillMainTherapistSelect(p ? (p.mainTherapistId || '') : '');
+
+  editingHadHospitalizationsField = Array.isArray(p?.hospitalizations);
+  hospitalizationsTouched = false;
+  editingHospitalizations = editingHadHospitalizationsField
+    ? normalizeHospitalizations(p.hospitalizations).map((h) => ({
+      ...h,
+      id: h.id || newHospitalizationId()
+    }))
+    : [];
+  renderHospitalizationRows();
 
   updatePlan2GuidePreview();
   modal.classList.add('active');
