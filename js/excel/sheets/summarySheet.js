@@ -4,11 +4,30 @@
 
 import { REHA_RULES } from '../../config/rules.js';
 import { evaluateEarlyBonusPhase, getDailyBasePoints } from '../../core/deadlineCalc.js';
+import { isInpatientOnDate, getEarlyBonusBaseDateOnDate } from '../../core/hospitalizationUtils.js';
 import {
   STYLES, thinBorder, getEarlyBaseDate,
   setStyledCell, setSheetCols, updateSheetRange, appendOrReplaceSheet,
   applyA4LandscapePrintSetup, SUMMARY_SHEET
 } from '../sheetUtils.js';
+
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+/**
+ * 実施日の早期加算起算日。履歴空なら従来の前医入院日 ＞ 当院入院日。
+ * @param {object} patient
+ * @param {string} dateStr
+ * @returns {string}
+ */
+function resolveEarlyBaseOnDate(patient, dateStr) {
+  if (!isInpatientOnDate(patient, dateStr)) return '';
+  if (hasHospitalizationHistory(patient)) {
+    return getEarlyBonusBaseDateOnDate(patient, dateStr);
+  }
+  return getEarlyBaseDate(patient);
+}
 
 /**
  * 入院／外来ごとの疾患別カウンタを初期化する
@@ -71,12 +90,14 @@ export function writeExecutiveSummarySheet(wb, aggregated) {
 
   Object.values(patientMap).forEach((item) => {
     const p = item.patient;
-    const isInput = p.category === 'INPATIENT';
-    const target = isInput ? inStats : outStats;
-    const baseEarlyDate = getEarlyBaseDate(p);
 
     item.slots.forEach((s) => {
+      // 実施日の入院/外来で振り分ける。人数欄は本シートに無く、単位・件数のみを日付単位で加算する
+      const isInput = isInpatientOnDate(p, s?.date);
+      const target = isInput ? inStats : outStats;
+
       if (s.isAnalgesia) {
+        // 現行仕様: 入院日の消炎はサマリーから除外し、外来日のみ計上
         if (!isInput) target.analgesia += 1;
         return;
       }
@@ -92,6 +113,7 @@ export function writeExecutiveSummarySheet(wb, aggregated) {
       }
 
       // 早期加算は単位ごとに計上（収益ダッシュボードと一致）
+      const baseEarlyDate = resolveEarlyBaseOnDate(p, s.date);
       if (isInput && baseEarlyDate && s.date) {
         const ph = evaluateEarlyBonusPhase(baseEarlyDate, s.date, 'INPATIENT');
         if (ph.phase === 'PHASE_1') inStats.early1 += u;

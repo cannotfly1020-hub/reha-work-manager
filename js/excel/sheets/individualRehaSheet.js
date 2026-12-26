@@ -17,6 +17,12 @@ import {
   setStyledCell, updateSheetRange, appendOrReplaceSheet,
   applyA4LandscapePrintSetup, sanitizeSheetName
 } from '../sheetUtils.js';
+import {
+  isInpatientOnDate,
+  getEarlyBonusBaseDateOnDate,
+  getHospitalizationsInMonth,
+  getAdmissionsAndDischargesOnDate
+} from '../../core/hospitalizationUtils.js';
 
 const DAY_COLS = 31;
 const DAY_OF_WEEK = ['日', '月', '火', '水', '木', '金', '土'];
@@ -137,6 +143,135 @@ function formatAdmissionShort(dateStr) {
   const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return dateStr.trim();
   return `${m[2]}/${m[3]}`;
+}
+
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+/**
+ * 実施日の早期加算起算日。履歴空なら従来の前医入院日 ＞ 当院入院日。
+ * @param {object} patient
+ * @param {string} dateStr
+ * @returns {string}
+ */
+function resolveEarlyBaseOnDate(patient, dateStr) {
+  if (!isInpatientOnDate(patient, dateStr)) return '';
+  if (hasHospitalizationHistory(patient)) {
+    return getEarlyBonusBaseDateOnDate(patient, dateStr);
+  }
+  return getEarlyBaseDate(patient);
+}
+
+function formatMonthStayAdmissionLabel(patient, year, month) {
+  const stays = getHospitalizationsInMonth(patient, year, month);
+  if (!stays.length) return '-';
+  return stays.map((h) => {
+    const start = formatAdmissionShort(h.admissionDate) || '-';
+    const end = h.dischargeDate ? (formatAdmissionShort(h.dischargeDate) || '') : '入院中';
+    const prior = h.priorAdmissionDate ? ` 前${formatAdmissionShort(h.priorAdmissionDate)}` : '';
+    return `${start}〜${end}${prior}`;
+  }).join('\n');
+}
+
+function cloneNumArr(arr, daysInMonth) {
+  const next = Array(daysInMonth + 1).fill(0);
+  for (let d = 0; d <= daysInMonth; d += 1) next[d] = arr?.[d] || 0;
+  return next;
+}
+
+function cloneStrArr(arr, daysInMonth) {
+  const next = Array(daysInMonth + 1).fill('');
+  for (let d = 0; d <= daysInMonth; d += 1) next[d] = arr?.[d] || '';
+  return next;
+}
+
+/**
+ * 実施日の入院/外来で日別配列をマスクした解析結果を返す
+ */
+function maskAnalysisForCategory(analysis, patient, category, year, month, daysInMonth) {
+  const dailyUnits = cloneNumArr(analysis.dailyUnits, daysInMonth);
+  const dailyUnitsByRole = {
+    PT: cloneNumArr(analysis.dailyUnitsByRole.PT, daysInMonth),
+    OT: cloneNumArr(analysis.dailyUnitsByRole.OT, daysInMonth),
+    ST: cloneNumArr(analysis.dailyUnitsByRole.ST, daysInMonth)
+  };
+  const early1ByDay = cloneNumArr(analysis.early1ByDay, daysInMonth);
+  const early2ByDay = cloneNumArr(analysis.early2ByDay, daysInMonth);
+  const early1ByDayByRole = {
+    PT: cloneNumArr(analysis.early1ByDayByRole.PT, daysInMonth),
+    OT: cloneNumArr(analysis.early1ByDayByRole.OT, daysInMonth),
+    ST: cloneNumArr(analysis.early1ByDayByRole.ST, daysInMonth)
+  };
+  const early2ByDayByRole = {
+    PT: cloneNumArr(analysis.early2ByDayByRole.PT, daysInMonth),
+    OT: cloneNumArr(analysis.early2ByDayByRole.OT, daysInMonth),
+    ST: cloneNumArr(analysis.early2ByDayByRole.ST, daysInMonth)
+  };
+  const planByDay = cloneStrArr(analysis.planByDay, daysInMonth);
+  const planByDayByRole = {
+    PT: cloneStrArr(analysis.planByDayByRole.PT, daysInMonth),
+    OT: cloneStrArr(analysis.planByDayByRole.OT, daysInMonth),
+    ST: cloneStrArr(analysis.planByDayByRole.ST, daysInMonth)
+  };
+  const isMaintDay = cloneNumArr(analysis.isMaintDay, daysInMonth).map((v) => Boolean(v));
+  const totalsByRole = { PT: 0, OT: 0, ST: 0 };
+
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const dateStr = buildDateStr(year, month, d);
+    const inpatient = isInpatientOnDate(patient, dateStr);
+    const match = category === 'INPATIENT' ? inpatient : !inpatient;
+    if (!match) {
+      dailyUnits[d] = 0;
+      dailyUnitsByRole.PT[d] = 0;
+      dailyUnitsByRole.OT[d] = 0;
+      dailyUnitsByRole.ST[d] = 0;
+      early1ByDay[d] = 0;
+      early2ByDay[d] = 0;
+      early1ByDayByRole.PT[d] = 0;
+      early1ByDayByRole.OT[d] = 0;
+      early1ByDayByRole.ST[d] = 0;
+      early2ByDayByRole.PT[d] = 0;
+      early2ByDayByRole.OT[d] = 0;
+      early2ByDayByRole.ST[d] = 0;
+      planByDay[d] = '';
+      planByDayByRole.PT[d] = '';
+      planByDayByRole.OT[d] = '';
+      planByDayByRole.ST[d] = '';
+      isMaintDay[d] = false;
+      continue;
+    }
+    totalsByRole.PT += dailyUnitsByRole.PT[d] || 0;
+    totalsByRole.OT += dailyUnitsByRole.OT[d] || 0;
+    totalsByRole.ST += dailyUnitsByRole.ST[d] || 0;
+  }
+
+  const hasEarly = early1ByDay.some((v) => v > 0) || early2ByDay.some((v) => v > 0);
+  let admissionLabel = '-';
+  if (category === 'INPATIENT' && hasHospitalizationHistory(patient)) {
+    admissionLabel = formatMonthStayAdmissionLabel(patient, year, month);
+  } else if (category === 'INPATIENT') {
+    const baseEarlyDate = getEarlyBaseDate(patient);
+    admissionLabel = hasEarly
+      ? (formatAdmissionShort(baseEarlyDate || patient.admissionDate || patient.onsetDate) || '-')
+      : '-';
+  }
+
+  return {
+    ...analysis,
+    dailyUnits,
+    dailyUnitsByRole,
+    totalsByRole,
+    early1ByDay,
+    early2ByDay,
+    early1ByDayByRole,
+    early2ByDayByRole,
+    planByDay,
+    planByDayByRole,
+    isMaintDay,
+    admissionLabel,
+    category
+  };
 }
 
 function formatMd(dateStr) {
@@ -346,8 +481,6 @@ function isDateInSheetPeriod(dateStr, mode, limitDateStr) {
  */
 function analyzePatientItem(item, year, month, daysInMonth) {
   const p = resolveLivePatient(item.patient);
-  const isIn = p.category === 'INPATIENT';
-  const baseEarlyDate = getEarlyBaseDate(p);
   const { monthStart, monthEnd } = getMonthBounds(year, month);
   const deadlines = calculatePatientDeadlines(p, monthEnd);
   const limitDateStr = deadlines.limitDateStr || '';
@@ -416,7 +549,8 @@ function analyzePatientItem(item, year, month, daysInMonth) {
       planByDayByRole[role][dNum] = planLabel;
     }
 
-    if (isIn && baseEarlyDate) {
+    const baseEarlyDate = resolveEarlyBaseOnDate(p, s.date);
+    if (baseEarlyDate) {
       const ph = evaluateEarlyBonusPhase(baseEarlyDate, s.date, 'INPATIENT');
       if (ph.phase === 'PHASE_1') {
         early1ByDay[dNum] += u;
@@ -438,11 +572,6 @@ function analyzePatientItem(item, year, month, daysInMonth) {
     if (dayRate.isMaintenance && dayRate.isCareReduced) isMaintDay[d] = true;
   }
 
-  const hasEarly = early1ByDay.some((v) => v > 0) || early2ByDay.some((v) => v > 0);
-  const admissionLabel = (isIn && hasEarly)
-    ? (formatAdmissionShort(baseEarlyDate || p.admissionDate || p.onsetDate) || '-')
-    : '-';
-
   // 終了・退院（中止）日: 最新マスターの候補フィールドを網羅走査
   const dischargeDateStr = extractPatientExitDate(p);
 
@@ -461,7 +590,7 @@ function analyzePatientItem(item, year, month, daysInMonth) {
     planByDay,
     planByDayByRole,
     isMaintDay,
-    admissionLabel,
+    admissionLabel: '-',
     careType: p.careInsuranceType || 'NONE',
     livePatient: p
   };
@@ -616,16 +745,6 @@ function collectSheetRows(aggregated) {
 
     const analysis = analyzePatientItem(item, year, month, daysInMonth);
     const p = analysis.livePatient || resolveLivePatient(item.patient);
-    const base = {
-      item,
-      analysis,
-      category: p.category === 'INPATIENT' ? 'INPATIENT' : 'OUTPATIENT',
-      diseaseKey: resolveDiseaseKey(p),
-      id: String(p.id || ''),
-      name: String(p.name || '')
-    };
-
-    const roles = listRolesForExcelRows(analysis.totalsByRole);
     const modes = analysis.placement === 'FULL_NORMAL'
       ? [{ reduced: false, mode: 'FULL_NORMAL' }]
       : (analysis.placement === 'FULL_REDUCED'
@@ -635,14 +754,31 @@ function collectSheetRows(aggregated) {
           { reduced: true, mode: 'SPLIT_REDUCED' }
         ]);
 
-    // 医事課照合用: 患者×期間モードごとに PT行 / OT行（ST実績時はST行も）を展開
-    modes.forEach(({ reduced, mode }) => {
-      roles.forEach((role) => {
-        rows.push({
-          ...base,
-          reduced,
-          role,
-          rowView: buildPeriodRowView(analysis, mode, year, month, daysInMonth, role)
+    ['INPATIENT', 'OUTPATIENT'].forEach((category) => {
+      const masked = maskAnalysisForCategory(analysis, p, category, year, month, daysInMonth);
+      const categoryUnits = (masked.dailyUnits || []).reduce((sum, u, idx) => (idx === 0 ? sum : sum + (Number(u) || 0)), 0);
+      // 該当区分に実施単位がある日だけ行を作る（0単位の空行は出さない）
+      if (!(categoryUnits > 0)) return;
+
+      const base = {
+        item,
+        analysis: masked,
+        category,
+        diseaseKey: resolveDiseaseKey(p),
+        id: String(p.id || ''),
+        name: String(p.name || '')
+      };
+      const roles = listRolesForExcelRows(masked.totalsByRole);
+
+      // 医事課照合用: 患者×期間モードごとに PT行 / OT行（ST実績時はST行も）を展開
+      modes.forEach(({ reduced, mode }) => {
+        roles.forEach((role) => {
+          rows.push({
+            ...base,
+            reduced,
+            role,
+            rowView: buildPeriodRowView(masked, mode, year, month, daysInMonth, role)
+          });
         });
       });
     });
@@ -808,7 +944,10 @@ function writePatientMatrixRow(ws, curRow, row, year, month, daysInMonth, zebraB
       : { ...STYLE_DATA_C, fill: zebraBg, alignment: { horizontal: 'center', vertical: 'center' } };
     setStyledCell(ws, curRow, COL_CARE, careLabel, careStyle);
     setStyledCell(ws, curRow, COL_ADMISSION, admissionLabel, {
-      ...STYLE_DATA_C, fill: zebraBg, alignment: { horizontal: 'center', vertical: 'center' }
+      ...STYLE_DATA_C,
+      fill: zebraBg,
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      font: { name: 'Meiryo UI', sz: 7 }
     });
   } else {
     setStyledCell(ws, curRow, COL_ID, '', {
@@ -847,8 +986,11 @@ function writePatientMatrixRow(ws, curRow, row, year, month, daysInMonth, zebraB
     const dow = dateObj.getDay();
     const dateStr = buildDateStr(year, month, d);
     const cellVal = visibleUnits[d];
-    const isDischargeDay = !!(dischargeDateStr && dischargeDateStr === dateStr);
+    const historyDischarge = row.category === 'INPATIENT'
+      && getAdmissionsAndDischargesOnDate(p, dateStr).isDischargeDay;
+    const isDischargeDay = !!(dischargeDateStr && dischargeDateStr === dateStr) || historyDischarge;
     const isMaintenanceStartDay = !!(maintenanceStartDateStr && maintenanceStartDateStr === dateStr);
+    // グレーアウトは台帳の終了・退院日のみ。履歴の退院翌日は外来タブでグレーにしない
     const isDayAfterDischarge = !!(dischargeDateStr && dateStr > dischargeDateStr);
 
     // シート期間外 → 空欄＋グレー
@@ -1139,7 +1281,7 @@ function buildSingleGroupWorksheet(aggregated, groupRows, def, pageMeta = {}) {
 
   const rHeights = [{ hpt: 22 }, { hpt: 16 }, { hpt: 14 }];
   // 計画列の日付＋区分（2行 wrap）を読めるようデータ行をわずかに確保
-  for (let r = 3; r < curRow; r += 1) rHeights.push({ hpt: 18 });
+  for (let r = 3; r < curRow; r += 1) rHeights.push({ hpt: 20 });
   ws['!rows'] = rHeights;
   ws['!merges'] = merges;
 
@@ -1150,10 +1292,10 @@ function buildSingleGroupWorksheet(aggregated, groupRows, def, pageMeta = {}) {
     { wch: 6 },    // ID
     { wch: 10 },   // 患者氏名
     { wch: 6.5 },  // 介
-    { wch: 6.5 },  // 入院日
+    { wch: 11 },   // 入院日（入退院期間の短縮表示）
     { wch: 3.5 }   // 職
   ];
-  for (let d = 0; d < DAY_COLS; d += 1) colProps.push({ wch: 2.7 });
+  for (let d = 0; d < DAY_COLS; d += 1) colProps.push({ wch: 2.6 });
   colProps.push(
     { wch: 3.6 },  // 回数（実施日数）
     { wch: 4.2 },  // 総

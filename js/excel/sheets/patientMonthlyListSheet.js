@@ -4,6 +4,7 @@
 
 import { REHA_RULES } from '../../config/rules.js';
 import { addDays, calculatePatientDeadlines } from '../../core/deadlineCalc.js';
+import { isInpatientOnDate, getHospitalizationsInMonth } from '../../core/hospitalizationUtils.js';
 import {
   thinBorder, setStyledCell, setSheetCols, updateSheetRange, appendOrReplaceSheet
 } from '../sheetUtils.js';
@@ -241,7 +242,48 @@ function getMonthBounds(year, month) {
   const daysInMonth = new Date(y, m, 0).getDate();
   const monthStart = `${y}-${String(m).padStart(2, '0')}-01`;
   const monthEnd = `${y}-${String(m).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
-  return { monthStart, monthEnd };
+  return { monthStart, monthEnd, daysInMonth };
+}
+
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+function formatStayNote(patient, year, month) {
+  if (!hasHospitalizationHistory(patient)) return '';
+  const stays = getHospitalizationsInMonth(patient, year, month);
+  if (!stays.length) return '';
+  return stays.map((h) => {
+    const start = formatShortMd(h.admissionDate) || '-';
+    const end = h.dischargeDate ? (formatShortMd(h.dischargeDate) || '') : '入院中';
+    return `${start}〜${end}`;
+  }).join(' / ');
+}
+
+function monthDateStr(year, month, day) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * 当月の個別リハ実施日が、指定区分に1日以上あるか
+ */
+function hasRehaOnCategory(item, patient, category, year, month, daysInMonth) {
+  const days = new Set();
+  (item.slots || []).forEach((s) => {
+    if (!s || s.isAnalgesia || s.isDialysisReha || !s.date) return;
+    if (!(Number(s.units) > 0)) return;
+    days.add(s.date);
+  });
+  if (days.size === 0 && Array.isArray(item.dailyRehaUnits)) {
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      if (item.dailyRehaUnits[d] > 0) days.add(monthDateStr(year, month, d));
+    }
+  }
+  for (const dateStr of days) {
+    const inpatient = isInpatientOnDate(patient, dateStr);
+    if (category === 'INPATIENT' ? inpatient : !inpatient) return true;
+  }
+  return false;
 }
 
 /**
@@ -399,7 +441,7 @@ function collectGroupedPatients(aggregated) {
       const hasAna = (item.hasAnalgesiaSlots === true) || anaDays > 0;
       return hasReha || hasAna;
     })
-    .map((item) => {
+    .flatMap((item) => {
       const p = item.patient;
       // 消炎鎮痛疾患、または個別リハなしで消炎のみ → 大項目「消炎鎮痛」
       const isAnaDisease = p.diseaseType === 'ANALGESIA';
@@ -407,6 +449,8 @@ function collectGroupedPatients(aggregated) {
       const hasReha = (item.hasRehaSlots === true) || rehaUnits > 0;
       const hasAna = (item.hasAnalgesiaSlots === true) || (item.totalAnalgesiaDays || 0) > 0;
       const forceAnalgesiaSection = isAnaDisease || (!hasReha && hasAna);
+      const stayNote = formatStayNote(p, year, month);
+      const daysInMonth = new Date(Number(year), Number(month), 0).getDate();
 
       const billing = forceAnalgesiaSection
         ? {
@@ -416,18 +460,35 @@ function collectGroupedPatients(aggregated) {
           }
         : resolveBillingStatus(p, monthStart, monthEnd);
 
-      return {
+      const statusLabel = stayNote
+        ? `${billing.statusLabel} ／ 入退院 ${stayNote}`
+        : billing.statusLabel;
+
+      const baseRow = {
         id: String(p.id || ''),
         name: String(p.name || ''),
-        sectionKey: billing.sectionKey,
         diseaseKey: billing.diseaseKey,
         diagnosis: resolveSpecificDiagnosis(p),
         startLabel: billing.startLabel,
         endLabel: billing.endLabel,
         startSortKey: billing.startSortKey,
         statusKey: billing.statusKey,
-        statusLabel: billing.statusLabel
+        statusLabel
       };
+
+      if (forceAnalgesiaSection || !hasHospitalizationHistory(p)) {
+        return [{ ...baseRow, sectionKey: billing.sectionKey }];
+      }
+
+      // 履歴がある個別リハ患者は、当月に実施がある区分ごとに行を分ける
+      const splitRows = [];
+      if (hasRehaOnCategory(item, p, 'INPATIENT', year, month, daysInMonth)) {
+        splitRows.push({ ...baseRow, sectionKey: 'INPATIENT' });
+      }
+      if (hasRehaOnCategory(item, p, 'OUTPATIENT', year, month, daysInMonth)) {
+        splitRows.push({ ...baseRow, sectionKey: 'OUTPATIENT' });
+      }
+      return splitRows.length ? splitRows : [{ ...baseRow, sectionKey: billing.sectionKey }];
     });
 
   rows.sort((a, b) => {
@@ -625,7 +686,7 @@ export function buildPatientMonthlyListSheet(wb, aggregated) {
     curRow += 1;
   });
 
-  setSheetCols(ws, [5, 10, 14, 26, 12, 13, 22]);
+  setSheetCols(ws, [5, 10, 14, 26, 12, 13, 32]);
   ws['!merges'] = merges;
   ws['!rows'] = [{ hpt: 22 }, { hpt: 16 }];
   updateSheetRange(ws);

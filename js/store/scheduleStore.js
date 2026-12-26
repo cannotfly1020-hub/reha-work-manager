@@ -479,7 +479,7 @@ export function getDailyStats(dateStr) {
         uniquePatients.add(pId);
         stats.analgesia.total += 1;
         const p = getPatientById(pId);
-        if (p?.category === 'INPATIENT') stats.analgesia.inpatients += 1;
+        if (isInpatientOnDate(p, dateStr)) stats.analgesia.inpatients += 1;
         else stats.analgesia.outpatients += 1;
       });
     }

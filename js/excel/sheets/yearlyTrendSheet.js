@@ -8,6 +8,7 @@
 import { ANNUAL_HISTORICAL_DATA_2026 } from '../../annualScoreHistorical2026.js';
 import { REHA_RULES } from '../../config/rules.js';
 import { evaluateEarlyBonusPhase, getDailyBasePoints } from '../../core/deadlineCalc.js';
+import { isInpatientOnDate, getEarlyBonusBaseDateOnDate } from '../../core/hospitalizationUtils.js';
 import { aggregateFromAppSchedule } from '../../store/scheduleStore.js';
 import {
   getEarlyBaseDate, thinBorder,
@@ -65,6 +66,18 @@ function emptyMonthStats() {
     /** historical=原本確定(1〜9) / live=システム集計(10月〜等) */
     source: 'live'
   };
+}
+
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+function resolveEarlyBaseOnDate(patient, dateStr) {
+  if (!isInpatientOnDate(patient, dateStr)) return '';
+  if (hasHospitalizationHistory(patient)) {
+    return getEarlyBonusBaseDateOnDate(patient, dateStr);
+  }
+  return getEarlyBaseDate(patient);
 }
 
 function resolveDiseaseKey(patient) {
@@ -163,15 +176,16 @@ export function aggregateMonthTrendStats(aggregated) {
   Object.values(aggregated?.patientMap || {}).forEach((item) => {
     const p = item?.patient;
     if (!p) return;
-    const isIn = p.category === 'INPATIENT';
-    const baseEarlyDate = getEarlyBaseDate(p);
 
     (item.slots || []).forEach((s) => {
       if (!s) return;
       // 透析時運動指導等加算は並行レーン（units: 0）。通常リハ1単位へ誤加算しない
       if (s.isDialysisReha) return;
 
+      const isIn = isInpatientOnDate(p, s.date);
+
       if (s.isAnalgesia || p.diseaseType === 'ANALGESIA') {
+        // 現行仕様: 入院日の消炎は年間推移から除外し、外来日のみ計上
         if (!isIn) {
           const pts = Number(REHA_RULES.LIMIT_DAYS.ANALGESIA?.defaultPoints) || 35;
           st.out.ANALGESIA.count += 1;
@@ -220,6 +234,7 @@ export function aggregateMonthTrendStats(aggregated) {
         st.grandPoints += pPts;
       }
 
+      const baseEarlyDate = resolveEarlyBaseOnDate(p, s.date);
       if (isIn && baseEarlyDate && s.date) {
         const ph = evaluateEarlyBonusPhase(baseEarlyDate, s.date, 'INPATIENT');
         if (ph.points > 0) {
