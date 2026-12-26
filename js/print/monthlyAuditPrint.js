@@ -6,6 +6,11 @@ import { sanitizeHtml } from '../core/dataNormalizer.js';
 import { REHA_RULES, ORTHOTICS_RULES } from '../config/rules.js';
 import { isFeatureEnabled } from '../config/facilityConfig.js';
 import { calculatePatientDeadlines, evaluateEarlyBonusPhase } from '../core/deadlineCalc.js';
+import {
+  isInpatientOnDate,
+  getEarlyBonusBaseDateOnDate,
+  getHospitalizationsInMonth
+} from '../core/hospitalizationUtils.js';
 import { getTherapistRole } from '../core/therapistRoleUtil.js';
 import { getEarlyBaseDate } from '../excel/sheetUtils.js';
 import { getAllTherapists, getTherapistById } from '../store/therapistStore.js';
@@ -139,7 +144,7 @@ function fmtMdList(dates) {
  * @param {{ therapistId?: string|null, year?: number, month?: number, daysInMonth?: number }} [opts]
  * @returns {{ early1Dates: string[], early2Dates: string[], planDates: string[], dialysisDates: string[], orthoticsList: string[] }}
  */
-function collectEarlyAndPlanDatesFromSlots(item, opts = {}) {
+export function collectEarlyAndPlanDatesFromSlots(item, opts = {}) {
   const early1Dates = [];
   const early2Dates = [];
   const planDates = [];
@@ -154,8 +159,7 @@ function collectEarlyAndPlanDatesFromSlots(item, opts = {}) {
 
   const p = item?.patient || {};
   const patientId = String(p.id || '').trim();
-  const isIn = p.category === 'INPATIENT';
-  const baseEarlyDate = getEarlyBaseDate(p);
+  const hasHistory = Array.isArray(p.hospitalizations) && p.hospitalizations.length > 0;
   const tidFilter = String(opts?.therapistId || '').trim();
   const filterTherapist = Boolean(tidFilter && tidFilter !== 'ALL');
   const y = Number(opts?.year) || 0;
@@ -200,8 +204,12 @@ function collectEarlyAndPlanDatesFromSlots(item, opts = {}) {
       }
     }
 
-    // 早期加算算定日: 入院かつ起算日あり、単位>0 の実施日を PHASE で分類
-    if (!isIn || !baseEarlyDate) return;
+    // 早期加算算定日: 実施日が入院かつ起算日あり、単位>0 の実施日を PHASE で分類
+    if (!isInpatientOnDate(p, s.date)) return;
+    const baseEarlyDate = hasHistory
+      ? getEarlyBonusBaseDateOnDate(p, s.date)
+      : getEarlyBaseDate(p);
+    if (!baseEarlyDate) return;
     const u = Number(s.units || s.unit || 0);
     if (u <= 0) return;
     const ph = evaluateEarlyBonusPhase(baseEarlyDate, s.date, 'INPATIENT');
@@ -319,12 +327,68 @@ function aggregatePatientMonthlyStats(dailyUnitsMap) {
   return { totalUnits, sessionDays };
 }
 
+function monthDateStr(year, month, day) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function formatStayMd(dateStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  return `${Number(m[2])}/${Number(m[3])}`;
+}
+
 /**
- * 区分ラベル
+ * 当月の区分ラベル（全日入/外は従来表記、混在は遷移表記）
  * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {{ label: string, title: string, stayText: string, isMixed: boolean }}
+ */
+export function resolveAuditCategoryDisplay(patient, year, month) {
+  if (!patient) return { label: '—', title: '', stayText: '', isMixed: false };
+  const y = Number(year);
+  const m = Number(month);
+  const daysInMonth = (y && m) ? new Date(y, m, 0).getDate() : 0;
+  let sawIn = false;
+  let sawOut = false;
+  const seq = [];
+  let prev = '';
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const mark = isInpatientOnDate(patient, monthDateStr(y, m, d)) ? '入' : '外';
+    if (mark === '入') sawIn = true;
+    else sawOut = true;
+    if (mark !== prev) {
+      seq.push(mark);
+      prev = mark;
+    }
+  }
+  const isMixed = sawIn && sawOut;
+  let core = '外';
+  if (sawIn && !sawOut) core = '入';
+  else if (isMixed) core = seq.join('→');
+  const isAnalgesia = patient.diseaseType === 'ANALGESIA';
+  const label = isAnalgesia ? (isMixed ? `消${core}` : '消') : core;
+  const hasHistory = Array.isArray(patient.hospitalizations) && patient.hospitalizations.length > 0;
+  const stayText = hasHistory
+    ? getHospitalizationsInMonth(patient, y, m).map((h) => {
+      const start = formatStayMd(h.admissionDate) || '-';
+      const end = h.dischargeDate ? (formatStayMd(h.dischargeDate) || '') : '入院中';
+      return `${start}〜${end}`;
+    }).join(' / ')
+    : '';
+  const title = stayText ? `${label} ／ ${stayText}` : label;
+  return { label, title, stayText, isMixed };
+}
+
+/**
+ * 区分ラベル（互換: 年月省略時は保存区分）
+ * @param {object} patient
+ * @param {number} [year]
+ * @param {number} [month]
  * @returns {string}
  */
-function resolveCategoryLabel(patient) {
+export function resolveCategoryLabel(patient, year, month) {
+  if (year && month) return resolveAuditCategoryDisplay(patient, year, month).label;
   if (!patient) return '—';
   if (patient.diseaseType === 'ANALGESIA') return '消';
   return patient.category === 'OUTPATIENT' ? '外' : '入';
@@ -370,10 +434,9 @@ function resolveLimitLabel(patient, monthEnd) {
  * @param {string[]} dates
  * @returns {{ label: string, hasAny: boolean }}
  */
-function resolveEarlyPhaseColumnLabel(patient, dates) {
+export function resolveEarlyPhaseColumnLabel(patient, dates) {
   const isAnalgesia = patient?.diseaseType === 'ANALGESIA';
-  const isOut = patient?.category === 'OUTPATIENT';
-  if (isOut || isAnalgesia || !getEarlyBaseDate(patient)) {
+  if (isAnalgesia) {
     return { label: '-', hasAny: false };
   }
   const text = fmtMdList(dates);
@@ -508,7 +571,8 @@ export function printMonthlyAuditSheet({
     const orthoticsCol = hasOrthotics
       ? resolveOrthoticsColumnLabel(auditDates.orthoticsList)
       : null;
-    const cat = resolveCategoryLabel(p);
+    const catInfo = resolveAuditCategoryDisplay(p, y, m);
+    const cat = catInfo.stayText ? `${catInfo.label} ${catInfo.stayText}` : catInfo.label;
     const diseaseInfo = resolveDiseaseLabel(p);
     const therapistLabel = resolveTherapistLabel(item, tid || null, therapistsMaster);
     const care = resolveCareInsuranceDisplay(p);
@@ -557,7 +621,7 @@ export function printMonthlyAuditSheet({
         <td class="chk"><span class="box">□</span><span class="chk-l">計画</span></td>
         <td class="meta id">${sanitizeHtml(p.id || '')}</td>
         <td class="meta name">${sanitizeHtml(p.name || '—')}</td>
-        <td class="meta cat">${sanitizeHtml(cat)}</td>
+        <td class="meta cat" title="${sanitizeHtml(catInfo.title)}">${sanitizeHtml(cat)}</td>
         <td class="${diseaseCls}">${sanitizeHtml(diseaseInfo.label)}</td>
         <td class="meta sess" title="実施回数 ${sessionDays}回 / 総単位 ${monthlyStats.totalUnits}">${sessionDays}</td>
         <td class="meta th">${sanitizeHtml(therapistLabel)}</td>
@@ -707,7 +771,7 @@ export function printMonthlyAuditSheet({
     .meta { text-align: left !important; padding-left: 2px !important; font-weight: 700; }
     .meta.id { width: 30px; font-size: 5.2pt; color: #64748b; }
     .meta.name { width: 44px; font-size: 6.5pt; font-weight: 800; }
-    .meta.cat { width: 12px; text-align: center !important; padding-left: 0 !important; }
+    .meta.cat { width: 28px; text-align: center !important; padding-left: 0 !important; font-size: 4.4pt; line-height: 1.1; white-space: normal; word-break: break-all; }
     .meta.disease { width: 32px; font-size: 5.2pt; font-weight: 800; }
     .meta.disease.disuse {
       background: #fff7ed !important;

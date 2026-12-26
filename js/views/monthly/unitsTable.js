@@ -4,6 +4,11 @@
 import { REHA_RULES } from '../../config/rules.js';
 import { sanitizeHtml, normalizeToKatakana } from '../../core/dataNormalizer.js';
 import { calculatePatientDeadlines, checkMonth13UnitsViolation } from '../../core/deadlineCalc.js';
+import {
+  isInpatientOnDate,
+  getHospitalizationsInMonth,
+  getAdmissionsAndDischargesOnDate
+} from '../../core/hospitalizationUtils.js';
 import { getTherapistRole } from '../../core/therapistRoleUtil.js';
 import { getAllTherapists, getTherapistById } from '../../store/therapistStore.js';
 import {
@@ -16,6 +21,143 @@ import { printPatientMonthlyReport } from '../../print/patientMonthlyReportPrint
 import { showToast } from '../../ui/toast.js';
 
 const ROLE_SORT_ORDER = Object.freeze({ PT: 1, OT: 2, ST: 3 });
+
+function monthDateStr(year, month, day) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+function formatStayMd(dateStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  return `${Number(m[2])}/${Number(m[3])}`;
+}
+
+/**
+ * 当月1〜末日を実施日判定で走査し、区分占有を返す
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {{ hasInpatientDay: boolean, hasOutpatientDay: boolean, isMixed: boolean, sequenceLabel: string, stayTitle: string }}
+ */
+export function scanMonthlyCategoryOccupancy(patient, year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  const daysInMonth = (y && m) ? new Date(y, m, 0).getDate() : 0;
+  let hasInpatientDay = false;
+  let hasOutpatientDay = false;
+  const seq = [];
+  let prev = '';
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const label = isInpatientOnDate(patient, monthDateStr(y, m, d)) ? '入' : '外';
+    if (label === '入') hasInpatientDay = true;
+    else hasOutpatientDay = true;
+    if (label !== prev) {
+      seq.push(label);
+      prev = label;
+    }
+  }
+  const stays = getHospitalizationsInMonth(patient, y, m)
+    .filter((h) => !h.isLegacyFallback);
+  const stayTitle = stays.map((h) => {
+    const start = formatStayMd(h.admissionDate) || '-';
+    const end = h.dischargeDate ? (formatStayMd(h.dischargeDate) || '') : '入院中';
+    return `${start}〜${end}`;
+  }).join(' / ');
+  return {
+    hasInpatientDay,
+    hasOutpatientDay,
+    isMixed: hasInpatientDay && hasOutpatientDay,
+    sequenceLabel: seq.join('→'),
+    stayTitle
+  };
+}
+
+/**
+ * 単位表の区分バッジ（狭い「区」列向けコンパクト表記）
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {{ label: string, title: string, isMixed: boolean, isAnalgesia: boolean }}
+ */
+export function resolveUnitsTableCategoryBadge(patient, year, month) {
+  const occ = scanMonthlyCategoryOccupancy(patient, year, month);
+  const isAnalgesia = patient?.diseaseType === 'ANALGESIA';
+  let label = '外';
+  if (occ.hasInpatientDay && !occ.hasOutpatientDay) label = '入';
+  else if (occ.isMixed) label = '入外';
+  if (isAnalgesia) label = occ.isMixed ? '消混' : '消';
+  const titleParts = [occ.sequenceLabel || (occ.hasInpatientDay ? '入' : '外')];
+  if (occ.stayTitle) titleParts.push(occ.stayTitle);
+  return {
+    label,
+    title: titleParts.join(' ／ '),
+    isMixed: occ.isMixed,
+    isAnalgesia
+  };
+}
+
+/**
+ * 当月に指定区分の日が1日以上あるか（混在患者は入院・外来の両方にヒット）
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @param {'INPATIENT'|'OUTPATIENT'} category
+ * @returns {boolean}
+ */
+export function patientHasCategoryDayInMonth(patient, year, month, category) {
+  const occ = scanMonthlyCategoryOccupancy(patient, year, month);
+  return category === 'INPATIENT' ? occ.hasInpatientDay : occ.hasOutpatientDay;
+}
+
+/**
+ * 単位表の退院グレーアウト対象日か。exitDate のみを対象とし、履歴の dischargeDate ではグレーにしない。
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @param {number} day
+ * @returns {{ isExitDay: boolean, isAfterExit: boolean, exitDateStr: string }}
+ */
+export function resolveUnitsTableExitGray(patient, year, month, day) {
+  const empty = { isExitDay: false, isAfterExit: false, exitDateStr: '' };
+  if (!patient || patient.diseaseType === 'ANALGESIA') return empty;
+  // 履歴が空の既存外来は従来どおり退院グレーを出さない
+  if (!hasHospitalizationHistory(patient) && patient.category === 'OUTPATIENT') return empty;
+  const info = resolveDischargeInMonth(patient, year, month);
+  if (!info) return empty;
+  const d = Number(day);
+  return {
+    isExitDay: d === info.day,
+    isAfterExit: d > info.day,
+    exitDateStr: info.dateStr
+  };
+}
+
+/**
+ * 履歴がある患者の入院期間日・退院日の控えめ表示
+ * @param {object} patient
+ * @param {string} dateStr
+ * @returns {{ mark: string, title: string, isStayDay: boolean, isHistoryDischargeDay: boolean }}
+ */
+export function resolveUnitsTableStayMark(patient, dateStr) {
+  const empty = { mark: '', title: '', isStayDay: false, isHistoryDischargeDay: false };
+  if (!hasHospitalizationHistory(patient) || !dateStr) return empty;
+  const flags = getAdmissionsAndDischargesOnDate(patient, dateStr);
+  const stay = isInpatientOnDate(patient, dateStr);
+  if (flags.isDischargeDay) {
+    return { mark: '退', title: `退院（再外来） ${dateStr}`, isStayDay: true, isHistoryDischargeDay: true };
+  }
+  if (flags.isAdmissionDay) {
+    return { mark: '入', title: `入院 ${dateStr}`, isStayDay: true, isHistoryDischargeDay: false };
+  }
+  if (stay) {
+    return { mark: '', title: `入院期間 ${dateStr}`, isStayDay: true, isHistoryDischargeDay: false };
+  }
+  return empty;
+}
 
 /**
  * 患者の当月実施回数（日数）と総単位を集計
@@ -642,10 +784,10 @@ export function isMaintenanceTransitionTarget(item, year = monthlyState.year, mo
  * @param {string} filterKey
  * @returns {boolean}
  */
-export function matchesMonthlyQuickFilter(item, filterKey) {
+export function matchesMonthlyQuickFilter(item, filterKey, year = monthlyState.year, month = monthlyState.month) {
   const p = item?.patient || {};
-  const isOut = p.category === 'OUTPATIENT';
-  const isIn = p.category === 'INPATIENT';
+  const isIn = patientHasCategoryDayInMonth(p, year, month, 'INPATIENT');
+  const isOut = patientHasCategoryDayInMonth(p, year, month, 'OUTPATIENT');
   const isAnalgesiaType = p.diseaseType === 'ANALGESIA';
   const rehaUnits = Number(item?.rehaTotalUnits || 0);
   const hasReha = Boolean(item?.hasRehaSlots) || rehaUnits >= 1;
@@ -694,7 +836,7 @@ export function matchesMonthlyQuickFilter(item, filterKey) {
  * @param {object[]} rawPatients
  * @returns {Record<string, number>}
  */
-export function countMonthlyQuickFilters(rawPatients) {
+export function countMonthlyQuickFilters(rawPatients, year = monthlyState.year, month = monthlyState.month) {
   const list = rawPatients || [];
   const keys = [
     MONTHLY_QUICK_FILTERS.ALL,
@@ -711,7 +853,7 @@ export function countMonthlyQuickFilters(rawPatients) {
   keys.forEach((key) => {
     counts[key] = key === MONTHLY_QUICK_FILTERS.ALL
       ? list.length
-      : list.filter((item) => matchesMonthlyQuickFilter(item, key)).length;
+      : list.filter((item) => matchesMonthlyQuickFilter(item, key, year, month)).length;
   });
   return counts;
 }
@@ -859,20 +1001,21 @@ export function renderMonthlyUnitsTable(aggregated) {
   patients.forEach((item) => {
     const p = item.patient;
     const isAnalgesia = p.diseaseType === 'ANALGESIA';
-    const isOut = p.category === 'OUTPATIENT';
-    const dischargeInfo = (!isOut && !isAnalgesia) ? resolveDischargeInMonth(p, year, month) : null;
+    const catBadgeInfo = resolveUnitsTableCategoryBadge(p, year, month);
+    const showExitBadge = !isAnalgesia
+      && (hasHospitalizationHistory(p) || p.category !== 'OUTPATIENT');
+    const dischargeInfo = showExitBadge ? resolveDischargeInMonth(p, year, month) : null;
     const specific = therapistFocus
       ? calculateTherapistSpecificUnits(item, therapistFilterId)
       : null;
     const diseaseBadge = buildDiseaseBadgeHtml(p);
     const diseaseMeta = resolveDiseaseDisplay(p);
 
-    let catBadge = isOut
-      ? '<span style="color:#2563eb; font-weight:700;">外</span>'
-      : '<span style="color:#d97706; font-weight:700;">入</span>';
-    if (isAnalgesia) {
-      catBadge = '<span style="color:#16a34a; font-weight:700;">消</span>';
-    }
+    const catColor = catBadgeInfo.isAnalgesia
+      ? '#16a34a'
+      : (catBadgeInfo.label === '外' ? '#2563eb' : '#d97706');
+    const catSize = catBadgeInfo.isMixed ? '0.62rem' : 'inherit';
+    const catBadge = `<span style="color:${catColor}; font-weight:700; font-size:${catSize};" title="${sanitizeHtml(catBadgeInfo.title)}">${sanitizeHtml(catBadgeInfo.label)}</span>`;
 
     // 月13単位⚠️は介護保険の有無・点数減算と独立。医療保険のみでも期限超過後は警告対象。
     const dailyUnitsMap = {};
@@ -970,29 +1113,39 @@ export function renderMonthlyUnitsTable(aggregated) {
     for (let d = 1; d <= daysInMonth; d++) {
       const uAll = item.dailyUnits[d] || 0;
       const uOwn = specific ? (specific.dailyUnits[d] || 0) : 0;
-      const isAfterDischarge = dischargeInfo && d > dischargeInfo.day;
-      const isDischargeDay = dischargeInfo && d === dischargeInfo.day;
+      const exitGray = resolveUnitsTableExitGray(p, year, month, d);
+      const isAfterDischarge = exitGray.isAfterExit;
+      const isDischargeDay = exitGray.isExitDay;
+      const dateStr = monthDateStr(year, month, d);
+      const stayMark = resolveUnitsTableStayMark(p, dateStr);
       let cellClass = '';
       if (isAfterDischarge) cellClass = 'cell-after-discharge';
       else if (isDischargeDay) cellClass = 'cell-discharge-day';
+      const stayStyle = (!isAfterDischarge && stayMark.isStayDay)
+        ? `background:${stayMark.isHistoryDischargeDay ? '#ffedd5' : '#fff7ed'};`
+        : '';
+      const stayTitle = stayMark.title ? ` title="${sanitizeHtml(stayMark.title)}"` : '';
+      const stayHint = stayMark.mark
+        ? `<sup style="font-size:0.55rem; color:#c2410c; font-weight:700;">${sanitizeHtml(stayMark.mark)}</sup>`
+        : '';
 
       if (therapistFocus) {
         if (isAfterDischarge) {
-          html += `<td class="${cellClass}">${uOwn > 0 ? `<span class="unit-after-discharge">${uOwn}</span>` : '<span class="dash-after-discharge">-</span>'}</td>`;
+          html += `<td class="${cellClass}" style="${stayStyle}"${stayTitle}>${uOwn > 0 ? `<span class="unit-after-discharge">${uOwn}</span>` : '<span class="dash-after-discharge">-</span>'}${stayHint}</td>`;
         } else if (uOwn > 0) {
           const tip = uAll > uOwn ? `当人${uOwn} / 全体${uAll}` : `当人${uOwn}単位`;
-          html += `<td class="${cellClass} cell-therapist-own" title="${tip}"><span class="unit-therapist-own">${uOwn}</span></td>`;
+          html += `<td class="${cellClass} cell-therapist-own" style="${stayStyle}" title="${sanitizeHtml(stayMark.title || tip)}"><span class="unit-therapist-own">${uOwn}</span>${stayHint}</td>`;
         } else if (uAll > 0) {
-          html += `<td class="${cellClass}" title="他担当のみ: ${uAll}単位"><span class="unit-therapist-other">${uAll}</span></td>`;
+          html += `<td class="${cellClass}" style="${stayStyle}" title="${sanitizeHtml(stayMark.title || `他担当のみ: ${uAll}単位`)}"><span class="unit-therapist-other">${uAll}</span>${stayHint}</td>`;
         } else {
-          html += `<td class="${cellClass}"><span style="color:#e2e8f0;">-</span></td>`;
+          html += `<td class="${cellClass}" style="${stayStyle}"${stayTitle}><span style="color:#e2e8f0;">-</span>${stayHint}</td>`;
         }
       } else if (isAfterDischarge) {
-        html += `<td class="${cellClass}">${uAll > 0 ? `<span class="unit-after-discharge">${uAll}</span>` : '<span class="dash-after-discharge">-</span>'}</td>`;
+        html += `<td class="${cellClass}" style="${stayStyle}"${stayTitle}>${uAll > 0 ? `<span class="unit-after-discharge">${uAll}</span>` : '<span class="dash-after-discharge">-</span>'}${stayHint}</td>`;
       } else if (uAll > 0) {
-        html += `<td class="${cellClass}"><span style="font-weight:700; color:${isAnalgesia ? '#16a34a' : '#0f172a'};">${uAll}</span></td>`;
+        html += `<td class="${cellClass}" style="${stayStyle}"${stayTitle}><span style="font-weight:700; color:${isAnalgesia ? '#16a34a' : '#0f172a'};">${uAll}</span>${stayHint}</td>`;
       } else {
-        html += `<td class="${cellClass}"><span style="color:#e2e8f0;">-</span></td>`;
+        html += `<td class="${cellClass}" style="${stayStyle}"${stayTitle}><span style="color:#e2e8f0;">-</span>${stayHint}</td>`;
       }
     }
     html += `</tr>`;
@@ -1014,8 +1167,8 @@ export function renderMonthlyUnitsTable(aggregated) {
           ? (specific.dailyUnits[d] || 0)
           : euAll;
         const showEu = therapistFocus ? euOwn : euAll;
-        const isAfterDischarge = dischargeInfo && d > dischargeInfo.day;
-        const cellClass = isAfterDischarge ? 'cell-after-discharge' : '';
+        const exitGray = resolveUnitsTableExitGray(p, year, month, d);
+        const cellClass = exitGray.isAfterExit ? 'cell-after-discharge' : '';
         html += `<td class="${cellClass}">${showEu > 0 ? `<span style="font-weight:700; color:#7c3aed;">${showEu}</span>` : '<span style="color:#e2e8f0;">-</span>'}</td>`;
       }
       html += `</tr>`;

@@ -3,6 +3,7 @@
 
 import { REHA_RULES } from '../../config/rules.js';
 import { calculatePatientDeadlines, getDailyBasePoints } from '../../core/deadlineCalc.js';
+import { isInpatientOnDate } from '../../core/hospitalizationUtils.js';
 import { getLocalDateStr } from '../../core/dateUtils.js';
 import { monthlyState } from './monthlyState.js';
 
@@ -15,49 +16,95 @@ function getPlanPoints(planKey) {
   return 0;
 }
 
-export function renderRevenueDashboard(aggregated) {
-  const todayStr = getLocalDateStr();
+/**
+ * 実施日の早期加算点数（1単位あたり）。外来日・消炎は 0。
+ * 履歴空の既存患者は hospitalizationUtils の category フォールバックを使う。
+ * @param {object} patient
+ * @param {{ date?: string, isAnalgesia?: boolean }} slot
+ * @returns {number}
+ */
+export function resolveSlotEarlyBonusPoints(patient, slot) {
+  if (!patient || !slot || slot.isAnalgesia) return 0;
+  const dateStr = String(slot.date || '');
+  if (!dateStr) return 0;
+  if (!isInpatientOnDate(patient, dateStr)) return 0;
+  const deadlines = calculatePatientDeadlines(patient, dateStr);
+  return (deadlines.earlyBonus && deadlines.earlyBonus.points > 0)
+    ? Number(deadlines.earlyBonus.points) || 0
+    : 0;
+}
+
+/**
+ * スロット1件の収益点数（基本料＋早期加算＋計画書）
+ * @param {object} patient
+ * @param {object} slot
+ * @returns {{ points: number, yen: number, earlyBonusPerUnit: number, units: number }}
+ */
+export function calcSlotRevenue(patient, slot) {
+  const disease = REHA_RULES.LIMIT_DAYS[patient?.diseaseType] || REHA_RULES.LIMIT_DAYS.ANALGESIA;
+  if (slot?.isAnalgesia) {
+    const points = Number(slot.points || 35);
+    return {
+      points,
+      yen: points * REHA_RULES.POINT_RATE,
+      earlyBonusPerUnit: 0,
+      units: 0
+    };
+  }
+  const units = Number(slot?.units) || 0;
+  const rate = getDailyBasePoints(patient, slot?.date);
+  const basePoint = rate.points || disease.defaultPoints;
+  const earlyBonusPerUnit = resolveSlotEarlyBonusPoints(patient, slot);
+  let points = (basePoint + earlyBonusPerUnit) * units;
+  if (slot?.billingPlan) points += getPlanPoints(slot.billingPlan);
+  return {
+    points,
+    yen: points * REHA_RULES.POINT_RATE,
+    earlyBonusPerUnit,
+    units
+  };
+}
+
+/**
+ * 月間／本日収益の純粋集計（ダッシュボード表示用）
+ * @param {object} aggregated
+ * @param {string} todayStr
+ * @returns {{ todayUnits: number, todayRevenue: number, monthUnits: number, monthRevenue: number, monthEarlyBonusYen: number }}
+ */
+export function aggregateDashboardRevenue(aggregated, todayStr) {
   let todayUnits = 0;
   let todayRevenue = 0;
   let monthUnits = 0;
   let monthRevenue = 0;
+  let monthEarlyBonusYen = 0;
 
-  Object.values(aggregated.patientMap).forEach((item) => {
+  Object.values(aggregated?.patientMap || {}).forEach((item) => {
     const p = item.patient;
-    const disease = REHA_RULES.LIMIT_DAYS[p.diseaseType] || REHA_RULES.LIMIT_DAYS.ANALGESIA;
-
-    item.slots.forEach((s) => {
+    (item.slots || []).forEach((s) => {
+      const billed = calcSlotRevenue(p, s);
       const isToday = s.date === todayStr;
-
-      // 消炎鎮痛（物療）は1日35点(350円)
-      if (s.isAnalgesia) {
-        const analgesiaYen = (s.points || 35) * REHA_RULES.POINT_RATE;
-        monthRevenue += analgesiaYen;
-        if (isToday) todayRevenue += analgesiaYen;
-        return;
+      monthRevenue += billed.yen;
+      if (!s.isAnalgesia) monthUnits += billed.units;
+      if (billed.earlyBonusPerUnit > 0) {
+        monthEarlyBonusYen += billed.earlyBonusPerUnit * billed.units * REHA_RULES.POINT_RATE;
       }
-
-      // 実施日単位で単価を判定（当月中期限切れは日割り。医療保険のみは超過後も正規点数）
-      const deadlines = calculatePatientDeadlines(p, s.date);
-      const rate = getDailyBasePoints(p, s.date);
-      const basePoint = rate.points || disease.defaultPoints;
-      const earlyBonusPerUnit = (deadlines.earlyBonus && deadlines.earlyBonus.points > 0) ? deadlines.earlyBonus.points : 0;
-
-      let slotPoints = (basePoint + earlyBonusPerUnit) * s.units;
-      if (s.billingPlan) {
-        slotPoints += getPlanPoints(s.billingPlan);
-      }
-
-      const slotYen = slotPoints * REHA_RULES.POINT_RATE;
-      monthUnits += s.units;
-      monthRevenue += slotYen;
-
       if (isToday) {
-        todayUnits += s.units;
-        todayRevenue += slotYen;
+        todayRevenue += billed.yen;
+        if (!s.isAnalgesia) todayUnits += billed.units;
       }
     });
   });
+
+  return { todayUnits, todayRevenue, monthUnits, monthRevenue, monthEarlyBonusYen };
+}
+
+export function renderRevenueDashboard(aggregated) {
+  const todayStr = getLocalDateStr();
+  const billed = aggregateDashboardRevenue(aggregated, todayStr);
+  const todayUnits = billed.todayUnits;
+  const todayRevenue = billed.todayRevenue;
+  const monthUnits = billed.monthUnits;
+  const monthRevenue = billed.monthRevenue;
 
   const revTodayEl = document.getElementById('kpiTodayRevenue');
   const unitsTodayEl = document.getElementById('kpiTodayUnits');
@@ -153,12 +200,13 @@ export function openRevenueBreakdownModal() {
         grandTotalYen += yen;
       }
 
-      // 早期加算判定
-      if (deadlines.earlyBonus?.points > 0) {
+      // 早期加算判定（実施日の入院日のみ。外来日・消炎は 0）
+      const earlyPts = resolveSlotEarlyBonusPoints(p, s);
+      if (earlyPts > 0) {
         const isPhase1 = deadlines.earlyBonus.phase === 'PHASE_1';
         const target = isPhase1 ? breakdown.EARLY_P1 : breakdown.EARLY_P2;
         target.units += s.units;
-        const bonusYen = target.points * s.units * REHA_RULES.POINT_RATE;
+        const bonusYen = earlyPts * s.units * REHA_RULES.POINT_RATE;
         target.amount += bonusYen;
         grandTotalYen += bonusYen;
       }

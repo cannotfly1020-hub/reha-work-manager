@@ -12,6 +12,7 @@ import {
 import { getPatientById, getAllPatients } from '../store/patientStore.js';
 import { loadMonthOnDemand } from '../store/archiveManager.js';
 import { safeParseInt } from './dataNormalizer.js';
+import { normalizeHospitalizations } from './hospitalizationUtils.js';
 
 const HOSPITAL_DISCHARGE_KEY_PREFIX = 'reha_annual_hospital_discharges_FY';
 
@@ -164,21 +165,52 @@ function aggregateMonthRehaStats(year, month) {
   return { totalUnits, patientDays, rehaPatientIds };
 }
 
+function hasHospitalizationHistory(patient) {
+  return Array.isArray(patient?.hospitalizations) && patient.hospitalizations.length > 0;
+}
+
+/**
+ * 患者1名がその月のリハ実施退院に該当するか。
+ * 既存メトリクスは「その月に退院した患者の実人数」（1患者1月あたり最大1）。
+ * 同一月に複数回退院しても延べ件数ではなく実人数で数え、年度合計は月次実人数の合算。
+ * 履歴がある患者は dischargeDate（再外来への退院）を対象にし、exitDate 併用でも二重計上しない。
+ * 履歴が空の既存患者は従来どおり category === 'INPATIENT' かつ対象月の exitDate。
+ * @param {object} patient
+ * @param {number} year
+ * @param {number} month
+ * @returns {boolean}
+ */
+export function patientCountsAsRehabDischargeInMonth(patient, year, month) {
+  if (!patient || !isDiseaseRehaPatient(patient)) return false;
+  const prefix = `${year}-${String(month).padStart(2, '0')}`;
+  const exit = resolvePatientExitDateStr(patient);
+  const exitInMonth = Boolean(exit && exit.startsWith(prefix));
+
+  if (hasHospitalizationHistory(patient)) {
+    const stays = normalizeHospitalizations(patient.hospitalizations);
+    const historyDischargeInMonth = stays.some((h) => h.dischargeDate && h.dischargeDate.startsWith(prefix));
+    // 実人数: 履歴退院または終了日のどちらかが当月にあれば 1。両方あっても 1。
+    return historyDischargeInMonth || exitInMonth;
+  }
+
+  if (patient.category !== 'INPATIENT') return false;
+  return exitInMonth;
+}
+
 /**
  * リハ実施退院数: 入院・その月に退院日・年度内に疾患別リハ実績あり
+ * 月次は実人数、年度合計は月次の合算。
  * @param {number} year
  * @param {number} month
  * @param {Set<string>} fiscalRehaPatientIds
+ * @param {object[]} [patients]
  * @returns {number}
  */
-function countRehabDischargesWithFiscalReha(year, month, fiscalRehaPatientIds) {
-  const prefix = `${year}-${String(month).padStart(2, '0')}`;
+export function countRehabDischargesWithFiscalReha(year, month, fiscalRehaPatientIds, patients) {
+  const list = Array.isArray(patients) ? patients : getAllPatients(true);
   let count = 0;
-  getAllPatients(true).forEach((p) => {
-    if (!p || p.category !== 'INPATIENT') return;
-    if (!isDiseaseRehaPatient(p)) return;
-    const exit = resolvePatientExitDateStr(p);
-    if (!exit || !exit.startsWith(prefix)) return;
+  list.forEach((p) => {
+    if (!patientCountsAsRehabDischargeInMonth(p, year, month)) return;
     if (!fiscalRehaPatientIds.has(String(p.id))) return;
     count += 1;
   });
