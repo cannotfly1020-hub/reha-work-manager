@@ -20,6 +20,9 @@ const ACTIVE_RADIUS_MONTHS = 3;
 /** オンデマンドで追加ロードした YYYY-MM 集合 */
 const onDemandMonths = new Set();
 
+/** IDB読込に失敗した YYYY-MM（常駐扱いにせず、次回アクセスで再試行する） */
+const failedMonths = new Set();
+
 /** 他画面が表示中のためパージしない月を返す関数（名前 → () => YYYY-MM | YYYY-MM-DD） */
 const protectedMonthProviders = new Map();
 
@@ -119,6 +122,7 @@ export function listScheduleKeysForMonth(year, month) {
  * @param {number} month
  * @param {{ skipPurge?: boolean }} [options] skipPurge=true のとき末尾パージを抑止（年一括読込用）
  * @returns {Promise<{ year: number, month: number, loaded: number, keys: number }>}
+ * @throws {Error} IDB読込に失敗したとき（error.failedKeys / error.failedMonth 付き）
  */
 export async function loadMonthOnDemand(year, month, options = {}) {
   const y = Number(year);
@@ -138,15 +142,54 @@ export async function loadMonthOnDemand(year, month, options = {}) {
   }
 
   const toLoad = [...candidateKeys];
-  const loaded = await storageHydrateKeys(toLoad);
-  onDemandMonths.add(ym);
+  const failedKeys = [];
+  const loaded = await storageHydrateKeys(toLoad, { onError: (key) => failedKeys.push(key) });
+  if (failedKeys.length > 0) {
+    onDemandMonths.delete(ym);
+    failedMonths.add(ym);
+  } else {
+    failedMonths.delete(ym);
+    onDemandMonths.add(ym);
+  }
 
   // 通常の月切替ではアクティブ窓外の古いオンデマンド月をメモリから破棄
   if (!options?.skipPurge) {
     await purgeStaleOnDemandCaches(y, m);
   }
 
+  if (failedKeys.length > 0) {
+    const error = new Error(`${ym} の時間割を読み込めませんでした（${failedKeys.length}件）`);
+    error.failedMonth = ym;
+    error.failedKeys = failedKeys;
+    throw error;
+  }
+
   return { year: y, month: m, loaded, keys: toLoad.length };
+}
+
+/**
+ * 直近の読込が失敗した月か
+ * @param {number} year
+ * @param {number} month 1-12
+ * @returns {boolean}
+ */
+export function hasMonthLoadFailed(year, month) {
+  return failedMonths.has(`${Number(year)}-${String(Number(month)).padStart(2, '0')}`);
+}
+
+/**
+ * 一括読込用。失敗した月は記録して残りを続ける。
+ * @param {number} year
+ * @param {number} month
+ * @param {string[]} failures
+ */
+async function loadMonthForBatch(year, month, failures) {
+  try {
+    await loadMonthOnDemand(year, month, { skipPurge: true });
+  } catch (e) {
+    if (!e?.failedMonth) throw e;
+    failures.push(e.failedMonth);
+  }
 }
 
 /**
@@ -164,28 +207,34 @@ export function isMonthScheduleResident(year, month) {
  * 年間推移など向け: 指定年の1〜12月を順にハイドレート
  * ループ中は途中パージを抑え、集計完了まで1〜12月をメモリに残す
  * @param {number} year
+ * @returns {Promise<{ failedMonths: string[] }>}
  */
 export async function loadYearOnDemand(year) {
   const y = Number(year);
+  const failures = [];
   for (let m = 1; m <= 12; m += 1) {
-    await loadMonthOnDemand(y, m, { skipPurge: true });
+    await loadMonthForBatch(y, m, failures);
   }
+  return { failedMonths: failures };
 }
 
 /**
  * 診療報酬年度（4月〜翌3月）をハイドレート
  * @param {number} fiscalStartYear 年度開始年（4月の西暦）
+ * @returns {Promise<{ failedMonths: string[] }>}
  */
 export async function loadFiscalYearOnDemand(fiscalStartYear) {
   const y0 = Number(fiscalStartYear);
-  if (!y0) return;
+  const failures = [];
+  if (!y0) return { failedMonths: failures };
   for (let m = 4; m <= 12; m += 1) {
-    await loadMonthOnDemand(y0, m, { skipPurge: true });
+    await loadMonthForBatch(y0, m, failures);
   }
   const y1 = y0 + 1;
   for (let m = 1; m <= 3; m += 1) {
-    await loadMonthOnDemand(y1, m, { skipPurge: true });
+    await loadMonthForBatch(y1, m, failures);
   }
+  return { failedMonths: failures };
 }
 
 /**
@@ -213,7 +262,7 @@ async function purgeStaleOnDemandCaches(viewYear, viewMonth) {
   });
 
   const toDrop = [];
-  onDemandMonths.forEach((ym) => {
+  new Set([...onDemandMonths, ...failedMonths]).forEach((ym) => {
     if (!keep.has(ym)) toDrop.push(ym);
   });
 
@@ -223,6 +272,7 @@ async function purgeStaleOnDemandCaches(viewYear, viewMonth) {
     const purgeTargets = keys.filter((key) => !isScheduleKeyInActiveWindow(key));
     storagePurgeKeysFromMemory(purgeTargets);
     onDemandMonths.delete(ym);
+    failedMonths.delete(ym);
   });
 }
 

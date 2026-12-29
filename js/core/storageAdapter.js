@@ -15,6 +15,9 @@ const memoryCache = new Map();
 /** IndexedDB 上に存在する全キーの索引（値は持たない・アーカイブ件数把握用） */
 const keyIndex = new Set();
 
+/** IDB読込に失敗したキー。フォールバック値がメモリにあっても次回は IDB を再試行する */
+const failedHydrationKeys = new Set();
+
 /** @type {IDBDatabase|null} */
 let dbInstance = null;
 
@@ -393,6 +396,7 @@ export function storageSet(key, value) {
 
   keyIndex.add(key);
   memoryCache.set(key, str);
+  failedHydrationKeys.delete(key);
 
   if (dbInstance) {
     idbPut(dbInstance, key, str).catch((err) => {
@@ -414,6 +418,7 @@ export function storageRemove(key) {
   if (!key) return false;
   memoryCache.delete(key);
   keyIndex.delete(key);
+  failedHydrationKeys.delete(key);
 
   if (dbInstance) {
     idbDelete(dbInstance, key).catch((err) => {
@@ -453,19 +458,22 @@ export function storagePurgeKeysFromMemory(keys) {
 /**
  * IndexedDB から指定キーをメモリへオンデマンド復元
  * @param {string[]} keys
+ * @param {{ onError?: (key: string, error: unknown) => void }} [options] IDB読込失敗の通知先
  * @returns {Promise<number>} 新規ハイドレート件数
  */
-export async function storageHydrateKeys(keys) {
+export async function storageHydrateKeys(keys, options = {}) {
   if (!keys || keys.length === 0) return 0;
   let loaded = 0;
 
   for (const key of keys) {
-    if (!key || memoryCache.has(key)) continue;
+    if (!key || (memoryCache.has(key) && !failedHydrationKeys.has(key))) continue;
     keyIndex.add(key);
 
     if (dbInstance) {
       try {
         const val = await idbGet(dbInstance, key);
+        if (memoryCache.has(key) && !failedHydrationKeys.has(key)) continue;
+        failedHydrationKeys.delete(key);
         if (val !== null) {
           memoryCache.set(key, val);
           loaded += 1;
@@ -473,6 +481,10 @@ export async function storageHydrateKeys(keys) {
         }
       } catch (e) {
         console.warn('[storageAdapter] hydrate idb get failed:', key, e);
+        options?.onError?.(key, e);
+        if (memoryCache.has(key) && !failedHydrationKeys.has(key)) continue;
+        failedHydrationKeys.add(key);
+        if (memoryCache.has(key)) continue;
       }
     }
 

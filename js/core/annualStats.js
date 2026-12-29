@@ -173,7 +173,7 @@ function hasHospitalizationHistory(patient) {
  * 患者1名がその月のリハ実施退院に該当するか。
  * 既存メトリクスは「その月に退院した患者の実人数」（1患者1月あたり最大1）。
  * 同一月に複数回退院しても延べ件数ではなく実人数で数え、年度合計は月次実人数の合算。
- * 履歴がある患者は dischargeDate（再外来への退院）を対象にし、exitDate 併用でも二重計上しない。
+ * 履歴がある患者は dischargeDate（再外来への退院）のみを対象にし、exitDate 等は数えない。
  * 履歴が空の既存患者は従来どおり category === 'INPATIENT' かつ対象月の exitDate。
  * @param {object} patient
  * @param {number} year
@@ -183,18 +183,15 @@ function hasHospitalizationHistory(patient) {
 export function patientCountsAsRehabDischargeInMonth(patient, year, month) {
   if (!patient || !isDiseaseRehaPatient(patient)) return false;
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
-  const exit = resolvePatientExitDateStr(patient);
-  const exitInMonth = Boolean(exit && exit.startsWith(prefix));
-
   if (hasHospitalizationHistory(patient)) {
     const stays = normalizeHospitalizations(patient.hospitalizations);
-    const historyDischargeInMonth = stays.some((h) => h.dischargeDate && h.dischargeDate.startsWith(prefix));
-    // 実人数: 履歴退院または終了日のどちらかが当月にあれば 1。両方あっても 1。
-    return historyDischargeInMonth || exitInMonth;
+    // 実人数: 当月に履歴退院が1件以上あれば 1
+    return stays.some((h) => h.dischargeDate && h.dischargeDate.startsWith(prefix));
   }
 
   if (patient.category !== 'INPATIENT') return false;
-  return exitInMonth;
+  const exit = resolvePatientExitDateStr(patient);
+  return Boolean(exit && exit.startsWith(prefix));
 }
 
 /**
@@ -251,12 +248,18 @@ export async function computeAnnualStats(fiscalYear) {
   const hospitalInputs = loadHospitalDischargeInputs(fy);
 
   // 過去月をメモリへハイドレート（読み取り専用・既存集計関数は呼ばない）
+  /** @type {string[]} */
+  const failedLoadMonths = [];
   for (const m of monthsMeta) {
     try {
-      await loadMonthOnDemand(m.year, m.month);
+      await loadMonthOnDemand(m.year, m.month, { skipPurge: true });
     } catch (e) {
+      failedLoadMonths.push(m.key);
       console.warn('[annualStats] loadMonthOnDemand soft-fail:', m.key, e);
     }
+  }
+  if (failedLoadMonths.length > 0) {
+    console.error('[annualStats] 読込失敗のため集計が欠ける可能性のある月:', failedLoadMonths.join(', '));
   }
 
   /** @type {Set<string>} */
@@ -314,6 +317,7 @@ export async function computeAnnualStats(fiscalYear) {
     fiscalYear: fy,
     label: `${fy}年度（${fy}年4月〜${fy + 1}年3月）`,
     months: rows,
+    failedLoadMonths,
     summary: {
       totalUnits: yearTotalUnits,
       patientDays: yearPatientDays,

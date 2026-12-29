@@ -3,7 +3,7 @@
 
 import { aggregateFromAppSchedule } from '../store/scheduleStore.js';
 import {
-  loadMonthOnDemand, loadYearOnDemand, loadFiscalYearOnDemand, getArchiveStats
+  loadMonthOnDemand, loadYearOnDemand, loadFiscalYearOnDemand, getArchiveStats, hasMonthLoadFailed
 } from '../store/archiveManager.js';
 import { resolveFiscalStartYear } from '../excel/sheets/yearlyTrendSheet.js';
 import { safeParseInt } from '../core/dataNormalizer.js';
@@ -98,7 +98,9 @@ async function handleExportUketsuke(monthInput) {
 
   showToast(`${year}年${month}月 受付提出用Excelを集計・生成中...`, 'info');
   try {
-    await loadMonthOnDemand(year, month);
+    await loadMonthOnDemand(year, month).catch((e) => {
+      if (!e?.failedMonth) throw e;
+    });
     // 年間推移（暦年1〜12月）用に当該西暦年を先読み（10月以降のライブ集計含む）
     await loadYearOnDemand(year);
     // 旧年度跨ぎ互換（未使用でも無害）
@@ -109,12 +111,22 @@ async function handleExportUketsuke(monthInput) {
     refreshArchiveStatusUi();
 
     const aggregated = aggregateFromAppSchedule(year, month);
-    const wb = generateUketsukeWorkbook(aggregated, null);
+    const trendWarnings = [];
+    const wb = generateUketsukeWorkbook(aggregated, { trendWarnings });
     if (!wb) return showToast('受付提出用Excelの生成に失敗しました', 'error');
 
     const filename = `受付提出用_実施リスト_${year}年${String(month).padStart(2, '0')}月.xlsx`;
     window.XLSX.writeFile(wb, filename);
     showToast(`受付提出用Excelを出力しました: ${filename}`, 'success');
+
+    const problemMonths = [...new Set([
+      ...(hasMonthLoadFailed(year, month) ? [`${year}-${String(month).padStart(2, '0')}`] : []),
+      ...trendWarnings.map((w) => w.yearMonth)
+    ])].sort();
+    if (problemMonths.length > 0) {
+      console.error('[exportView] 一部月で集計エラー:', problemMonths, trendWarnings);
+      showToast(`⚠️ 一部月で集計エラー（${problemMonths.join('、')}）。出力内容を確認してください`, 'warn', 10000);
+    }
   } catch (error) {
     console.error('Uketsuke Export Error:', error);
     showToast(`出力エラー: ${error.message || 'データ集計に失敗しました'}`, 'error');
@@ -137,7 +149,11 @@ async function handleExportDiary(monthInput) {
   showToast(`${year}年${month}月 業務日誌Excelを集計中 (${targetRangeStr})...`, 'info');
 
   try {
-    await loadMonthOnDemand(year, month);
+    let loadFailed = false;
+    await loadMonthOnDemand(year, month).catch((e) => {
+      if (!e?.failedMonth) throw e;
+      loadFailed = true;
+    });
     refreshArchiveStatusUi();
 
     const aggregated = aggregateFromAppSchedule(year, month);
@@ -147,6 +163,9 @@ async function handleExportDiary(monthInput) {
     const filename = `業務日誌_${year}年${String(month).padStart(2, '0')}月.xlsx`;
     window.XLSX.writeFile(wb, filename);
     showToast(`業務日誌Excelを出力しました (${targetRangeStr}): ${filename}`, 'success');
+    if (loadFailed) {
+      showToast(`⚠️ ${year}年${month}月のデータを一部読み込めませんでした。出力内容を確認してください`, 'warn', 10000);
+    }
   } catch (error) {
     console.error('Diary Export Error:', error);
     showToast(`出力エラー: ${error.message || '日誌集計に失敗しました'}`, 'error');

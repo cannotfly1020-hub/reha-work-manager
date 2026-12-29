@@ -10,6 +10,7 @@ import { REHA_RULES } from '../../config/rules.js';
 import { evaluateEarlyBonusPhase, getDailyBasePoints } from '../../core/deadlineCalc.js';
 import { isInpatientOnDate, getEarlyBonusBaseDateOnDate } from '../../core/hospitalizationUtils.js';
 import { aggregateFromAppSchedule } from '../../store/scheduleStore.js';
+import { hasMonthLoadFailed } from '../../store/archiveManager.js';
 import {
   getEarlyBaseDate, thinBorder,
   setStyledCell, updateSheetRange, appendOrReplaceSheet,
@@ -291,9 +292,10 @@ function isFutureCalendarMonth(year, month, now = new Date()) {
  * 暦年12ヶ月の統計を構築
  * @param {number} calendarYear
  * @param {Date} [now] 未来月空欄判定の基準日（省略時は現在日時）
+ * @param {{ yearMonth: string, message: string }[]} [warnings] 集計失敗した月の記録先
  * @returns {ReturnType<typeof emptyMonthStats>[]}
  */
-export function buildCalendarYearStats(calendarYear, now = new Date()) {
+export function buildCalendarYearStats(calendarYear, now = new Date(), warnings = []) {
   const y = Number(calendarYear);
   const hist = (y === Number(ANNUAL_HISTORICAL_DATA_2026?.year))
     ? ANNUAL_HISTORICAL_DATA_2026
@@ -308,6 +310,11 @@ export function buildCalendarYearStats(calendarYear, now = new Date()) {
       return statsFromHistorical(hist, month);
     }
     // 上記以外（2026年10〜12月、2027年以降の1〜12月）: ライブ集計
+    const yearMonth = `${y}-${String(month).padStart(2, '0')}`;
+    if (hasMonthLoadFailed(y, month)) {
+      console.error('[yearlyTrend] schedule load failed:', y, month);
+      warnings.push({ yearMonth, message: '時間割の読込に失敗しました' });
+    }
     try {
       const live = aggregateMonthTrendStats(aggregateFromAppSchedule(y, month));
       if (isFutureCalendarMonth(y, month, now) && isEmptyLiveStats(live)) {
@@ -316,6 +323,7 @@ export function buildCalendarYearStats(calendarYear, now = new Date()) {
       return live;
     } catch (err) {
       console.error('[yearlyTrend] live aggregate failed:', y, month, err);
+      warnings.push({ yearMonth, message: String(err?.message || err) });
       if (isFutureCalendarMonth(y, month, now)) return blankMonthStats();
       return emptyMonthStats();
     }
@@ -510,10 +518,11 @@ function writeMetricRow(ws, row, merges, opts) {
  * @param {Object} wb
  * @param {number} year 暦年
  * @param {number} [_month] 互換引数（未使用）
+ * @param {{ yearMonth: string, message: string }[]} [warnings] 集計失敗した月の記録先
  */
-export function writeYearlyTrendSheet(wb, year, _month) {
+export function writeYearlyTrendSheet(wb, year, _month, warnings = []) {
   const calendarYear = Number(year) || new Date().getFullYear();
-  const statsList = buildCalendarYearStats(calendarYear);
+  const statsList = buildCalendarYearStats(calendarYear, undefined, warnings);
   const blankFlags = statsList.map((s) => !!s.isBlank);
 
   const ws = {};

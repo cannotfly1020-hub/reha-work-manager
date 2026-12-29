@@ -446,16 +446,16 @@ function classifyBillingPlacement(patient, monthStart, monthEnd, limitDateStr) {
 
   // 強制13単位制限（要介護）は満了扱いに近いが、起算未設定時は全日減算
   if (force13) {
-    if (limitDateStr >= monthStart && limitDateStr <= monthEnd) return 'MID_MONTH_SWITCH';
+    if (limitDateStr >= monthStart && limitDateStr < monthEnd) return 'MID_MONTH_SWITCH';
     if (limitDateStr < monthStart) return 'FULL_REDUCED';
     return 'FULL_NORMAL';
   }
 
   // 前月以前に満了 → 全日減算
   if (limitDateStr < monthStart) return 'FULL_REDUCED';
-  // 当月内に満了 → 日割り分割（通常＋減算）
-  if (limitDateStr >= monthStart && limitDateStr <= monthEnd) return 'MID_MONTH_SWITCH';
-  // 満了が翌月以降 → 全日通常
+  // 当月内（月末より前）に満了 → 日割り分割（通常＋減算）
+  if (limitDateStr >= monthStart && limitDateStr < monthEnd) return 'MID_MONTH_SWITCH';
+  // 満了が当月末以降 → 全日通常
   return 'FULL_NORMAL';
 }
 

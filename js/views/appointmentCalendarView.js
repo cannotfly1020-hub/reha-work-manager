@@ -23,6 +23,11 @@ import { setupAptPaletteEvents, renderAptPalette } from './appointment/palette.j
 import { renderWeeklyTimetable } from './appointment/weeklyTimetable.js';
 import { renderMonthlyCalendar } from './appointment/monthlyCalendar.js';
 
+/** 指定月数ずらした月の1日を返す（月末日からの移動で月を飛ばさない） */
+export function shiftCalendarMonth(date, deltaMonths) {
+  return new Date(date.getFullYear(), date.getMonth() + deltaMonths, 1);
+}
+
 /** YYYY-MM-DD → M/D（確認ダイアログ用） */
 function formatDateMD(dateStr) {
   const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -270,7 +275,7 @@ export function initAppointmentCalendarView() {
     if (calendarState.viewMode === 'WEEK') {
       calendarState.baseDate.setDate(calendarState.baseDate.getDate() - 7);
     } else {
-      calendarState.baseDate.setMonth(calendarState.baseDate.getMonth() - 1);
+      calendarState.baseDate = shiftCalendarMonth(calendarState.baseDate, -1);
     }
     syncDateInput();
     renderAppointmentCalendarView();
@@ -280,7 +285,7 @@ export function initAppointmentCalendarView() {
     if (calendarState.viewMode === 'WEEK') {
       calendarState.baseDate.setDate(calendarState.baseDate.getDate() + 7);
     } else {
-      calendarState.baseDate.setMonth(calendarState.baseDate.getMonth() + 1);
+      calendarState.baseDate = shiftCalendarMonth(calendarState.baseDate, 1);
     }
     syncDateInput();
     renderAppointmentCalendarView();

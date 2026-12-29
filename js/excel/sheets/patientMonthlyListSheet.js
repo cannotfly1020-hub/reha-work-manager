@@ -292,7 +292,7 @@ function hasRehaOnCategory(item, patient, category, year, month, daysInMonth) {
  * @param {string} limitDateStr
  * @param {boolean} careInsured
  * @param {boolean} isLimitExceededBeforeMonth 満了日が当月開始より前
- * @param {boolean} isMidMonth 満了日が当月内
+ * @param {boolean} isMidMonth 満了日が当月内（月末を除く）
  * @returns {number} 0=消炎 / 1=通常 / 2=医療のみ / 3=当月切替 / 4=維持期減算
  */
 function getStatusOrder(patient, limitDateStr, careInsured, isLimitExceededBeforeMonth, isMidMonth) {
@@ -371,7 +371,8 @@ function resolveBillingStatus(patient, monthStart, monthEnd) {
   const careLbl = careTypeLabel(patient);
   const force13 = patient?.force13Limit === true || patient?.force13UnitsLimit === true;
   const isLimitExceededBeforeMonth = !!(limitDateStr && limitDateStr < monthStart);
-  const isMidMonth = !!(limitDateStr && limitDateStr >= monthStart && limitDateStr <= monthEnd);
+  // 月末満了は当月内に維持期の日がないため通常算定
+  const isMidMonth = !!(limitDateStr && limitDateStr >= monthStart && limitDateStr < monthEnd);
 
   // 強制13単位制限（要介護）は維持期減算
   if (force13 && care) {
