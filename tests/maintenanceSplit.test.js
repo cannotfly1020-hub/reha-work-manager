@@ -77,12 +77,19 @@ describe('checkMonth13UnitsViolation（13単位判定の統一）', () => {
     }
   });
 
-  test('NONE（医療のみ）は期限超過後でも対象外', () => {
-    const v = checkMonth13UnitsViolation(patient({ careInsuranceType: 'NONE' }), 2026, 12, { 16: 20 });
-    assert.equal(v.reason, 'NOT_APPLICABLE');
-    assert.equal(v.isOver13, false);
-    assert.equal(isMonth13LimitActiveOnDate(patient({ careInsuranceType: 'NONE' }), '2026-12-20'), false);
+  test('NONE（医療のみ）も維持期後は月13単位の対象だが、点数減算はされない', () => {
+    const p = patient({ careInsuranceType: 'NONE' });
+    const v = checkMonth13UnitsViolation(p, 2026, 12, { 16: 20 });
+    assert.equal(v.reason, 'EXPIRED_DURING_MONTH');
+    assert.equal(v.applicableUnits, 20);
+    assert.equal(v.isOver13, true);
+    assert.equal(isMonth13LimitActiveOnDate(p, '2026-12-20'), true);
     assert.equal(isMonth13LimitActiveOnDate(patient({ careInsuranceType: 'APPLYING' }), '2026-12-20'), true);
+
+    const rate = getDailyBasePoints(p, '2026-12-20');
+    assert.equal(rate.isCareReduced, false);
+    assert.equal(rate.points, REHA_RULES.LIMIT_DAYS.LOCOMOTIVE.defaultPoints);
+    assert.equal(calculateMaintenanceSplit(p, 2026, 12, { 16: 20 }).applicable, false);
   });
 
   test('force13Limit は介護区分に関わらず対象', () => {

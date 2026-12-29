@@ -202,7 +202,8 @@ export function evaluateEarlyBonusPhase(admissionOrStart, sessionDate, category 
  */
 export function calculatePatientDeadlines(patient, baseDate = new Date()) {
   const disease = REHA_RULES.LIMIT_DAYS[patient?.diseaseType] || REHA_RULES.LIMIT_DAYS.ANALGESIA;
-  const startDateStr = patient?.onsetDate || patient?.admissionDate || '';
+  const rawStartDate = patient?.onsetDate || patient?.admissionDate || '';
+  const startDateStr = normalizeDateString(rawStartDate) || rawStartDate;
   const refDateStr = normalizeDateString(baseDate);
   const hasHospitalizationHistory = Array.isArray(patient?.hospitalizations)
     && patient.hospitalizations.length > 0;
@@ -218,8 +219,8 @@ export function calculatePatientDeadlines(patient, baseDate = new Date()) {
   let isLimitExceeded = false;
 
   if (startDateStr && disease.days < 9000) {
-    // 満了日 = 起算日 + (標準日数 - 1)。起算日が1日目、標準日数日目が最終算定日。
-    // 翌日（標準日数 + 1 日目）から期限超過（月13単位）。
+    // limitDateStr（期限最終日）= 起算日 + (標準日数 - 1)。起算日が1日目、標準日数日目が最終算定日。
+    // 満了日当日までは期限内（月13単位に合算しない）。翌日（標準日数 + 1 日目）から維持期（月13単位）。
     limitDateStr = addDays(startDateStr, disease.days - 1);
     elapsedDays = getInclusiveDayCount(startDateStr, baseDate);
     if (elapsedDays !== null) {
@@ -278,7 +279,7 @@ export function calculatePatientDeadlines(patient, baseDate = new Date()) {
 
 /**
  * 介護保険あり（要支援・要介護・介護保険申請中）か。
- * 算定期限翌日以降の維持期減算・月13単位制限の対象判定に共通で使う。
+ * 算定期限翌日以降の維持期減算（点数）の対象判定に使う。月13単位の回数上限とは独立。
  * ※評価料2への移行（plan2）は要介護（CARE）のみで、本関数とは別扱い。
  * @param {Object|null|undefined} patient
  * @returns {boolean}
@@ -468,76 +469,135 @@ function sumUnits(dailyUnitsMap) {
   return Object.values(dailyUnitsMap || {}).reduce((sum, units) => sum + (Number(units) || 0), 0);
 }
 
+/** 月13単位の注意表示を始める単位数 */
+const MONTH13_NEAR_UNITS = 11;
+
+function isForced13Patient(patient) {
+  return patient?.force13Limit === true || patient?.force13UnitsLimit === true;
+}
+
+function monthDateString(y, m, d) {
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function resolveMonth13Status(units) {
+  const max = REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX;
+  if (units > max) return 'OVER_13';
+  if (units === max) return 'REACHED_13';
+  if (units >= MONTH13_NEAR_UNITS) return 'NEAR_13';
+  return 'WITHIN';
+}
+
+/**
+ * 当月の月13単位対象期間を求める。
+ * force13Limit / force13UnitsLimit は期限日に関わらず当月全日を対象とする個別指定（既存仕様）。
+ * それ以外は満了日（limitDateStr）の翌日〜月末のみ。満了日が月末日以降なら当月は対象日なし。
+ */
+function resolveMonth13Window(patient, year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const base = {
+    year: y, month: m, daysInMonth, windowStart: '', windowEnd: '', excludedBeforeDate: '', limitDateStr: ''
+  };
+  const none = (reason, status, extra = {}) => ({ ...base, reason, inactiveStatus: status, ...extra });
+
+  if (!patient || patient.diseaseType === 'ANALGESIA') return none('NOT_APPLICABLE', 'NOT_APPLICABLE');
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) {
+    return none('NOT_APPLICABLE', 'NOT_APPLICABLE');
+  }
+  const monthStartStr = monthDateString(y, m, 1);
+  const monthEndStr = monthDateString(y, m, daysInMonth);
+
+  if (isForced13Patient(patient)) {
+    return { ...base, reason: 'FORCE_13_LIMIT', windowStart: monthStartStr, windowEnd: monthEndStr };
+  }
+
+  // 起算日は calculatePatientDeadlines と同一（onsetDate || admissionDate）
+  const onsetStr = normalizeDateString(patient.onsetDate || patient.admissionDate || '');
+  const rule = REHA_RULES.LIMIT_DAYS[patient.diseaseType];
+  if (!onsetStr) {
+    const inactive = rule && rule.days && rule.days < 9000 ? 'NO_START_DATE' : 'NOT_APPLICABLE';
+    return none('NOT_APPLICABLE', inactive);
+  }
+  if (!rule || !rule.days || rule.days >= 9000) return none('NO_LIMIT_RULE', 'NOT_APPLICABLE');
+
+  const deadlineStr = addDays(onsetStr, rule.days - 1);
+  if (!deadlineStr) return none('NOT_APPLICABLE', 'NO_START_DATE');
+
+  if (deadlineStr < monthStartStr) {
+    return {
+      ...base, reason: 'EXPIRED_BEFORE_MONTH', limitDateStr: deadlineStr,
+      windowStart: monthStartStr, windowEnd: monthEndStr
+    };
+  }
+  if (deadlineStr < monthEndStr) {
+    return {
+      ...base, reason: 'EXPIRED_DURING_MONTH', limitDateStr: deadlineStr,
+      windowStart: addDays(deadlineStr, 1), windowEnd: monthEndStr, excludedBeforeDate: deadlineStr
+    };
+  }
+  return none('WITHIN_LIMIT', 'BEFORE_MAINTENANCE', { limitDateStr: deadlineStr });
+}
+
+function sumWindowUnits(win, dailyUnitsMap) {
+  if (!win.windowStart) return 0;
+  const fromDay = Number(win.windowStart.slice(8, 10));
+  if (fromDay === 1) return sumUnits(dailyUnitsMap);
+  let total = 0;
+  for (let day = fromDay; day <= win.daysInMonth; day += 1) {
+    total += Number(dailyUnitsMap?.[day]) || 0;
+  }
+  return total;
+}
+
 /**
  * 対象月の実施が月13単位制限を超えるかを、期限満了日の翌日から数えて判定する。
- * 要介護・要支援だけでは制限しない。標準算定日数の満了後、または個別の13単位指定があるときだけ対象。
+ * 介護保険の有無・点数減算とは独立し、標準算定日数の満了後、または個別の13単位指定がある全患者が対象。
  * @param {Object} patient
  * @param {number} year
  * @param {number} month 1〜12
  * @param {Object|number[]} dailyUnitsMap 日別単位。キーは日（1〜31）
- * @returns {{ isOver13: boolean, applicableUnits: number, reason: string }}
+ * @returns {{
+ *   isOver13: boolean, applicableUnits: number, reason: string,
+ *   windowStart: string, windowEnd: string, excludedBeforeDate: string, limitDateStr: string,
+ *   status: 'WITHIN'|'NEAR_13'|'REACHED_13'|'OVER_13'|'BEFORE_MAINTENANCE'|'NO_START_DATE'|'NOT_APPLICABLE'
+ * }}
  */
 export function checkMonth13UnitsViolation(patient, year, month, dailyUnitsMap = {}) {
-  const force13 = patient?.force13Limit === true || patient?.force13UnitsLimit === true;
-  if (force13) {
-    const totalMonthUnits = sumUnits(dailyUnitsMap);
-    return {
-      isOver13: totalMonthUnits > 13,
-      applicableUnits: totalMonthUnits,
-      reason: 'FORCE_13_LIMIT'
-    };
-  }
+  const win = resolveMonth13Window(patient, year, month);
+  const applicableUnits = sumWindowUnits(win, dailyUnitsMap);
+  return {
+    isOver13: applicableUnits > REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX,
+    applicableUnits,
+    reason: win.reason,
+    windowStart: win.windowStart,
+    windowEnd: win.windowEnd,
+    excludedBeforeDate: win.excludedBeforeDate,
+    limitDateStr: win.limitDateStr,
+    isMonthEndExpiry: win.reason === 'WITHIN_LIMIT'
+      && win.limitDateStr === monthDateString(win.year, win.month, win.daysInMonth),
+    status: win.windowStart ? resolveMonth13Status(applicableUnits) : win.inactiveStatus
+  };
+}
 
-  // 強制指定（force13Limit）以外は、介護保険あり（要支援・要介護・申請中）のみ対象。医療のみ（NONE）は対象外。
-  if (!isCareInsuredPatient(patient)) {
-    return { isOver13: false, applicableUnits: 0, reason: 'NOT_APPLICABLE' };
-  }
+function shortMonthDay(dateStr) {
+  if (!dateStr) return '';
+  return `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8, 10))}`;
+}
 
-  // 起算日は calculatePatientDeadlines と同一（onsetDate || admissionDate）
-  const onsetStr = normalizeDateString(patient?.onsetDate || patient?.admissionDate || '');
-  if (!patient || patient.diseaseType === 'ANALGESIA' || !onsetStr) {
-    return { isOver13: false, applicableUnits: 0, reason: 'NOT_APPLICABLE' };
-  }
+/** 対象期間の短表記（例: 12/5〜12/31） */
+export function formatMonth13Window(info) {
+  if (!info?.windowStart || !info?.windowEnd) return '';
+  return `${shortMonthDay(info.windowStart)}〜${shortMonthDay(info.windowEnd)}`;
+}
 
-  const rule = REHA_RULES.LIMIT_DAYS[patient.diseaseType];
-  if (!rule || !rule.days || rule.days >= 9000) {
-    return { isOver13: false, applicableUnits: 0, reason: 'NO_LIMIT_RULE' };
-  }
-
-  const deadlineStr = addDays(onsetStr, rule.days - 1);
-  if (!deadlineStr) {
-    return { isOver13: false, applicableUnits: 0, reason: 'NOT_APPLICABLE' };
-  }
-
-  const y = Number(year);
-  const m = Number(month);
-  const daysInMonth = new Date(y, m, 0).getDate();
-  const monthStartStr = `${y}-${String(m).padStart(2, '0')}-01`;
-  const monthEndStr = `${y}-${String(m).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
-
-  if (deadlineStr < monthStartStr) {
-    const totalMonthUnits = sumUnits(dailyUnitsMap);
-    return {
-      isOver13: totalMonthUnits > 13,
-      applicableUnits: totalMonthUnits,
-      reason: 'EXPIRED_BEFORE_MONTH'
-    };
-  }
-
-  if (deadlineStr >= monthStartStr && deadlineStr < monthEndStr) {
-    const deadlineDay = Number(deadlineStr.slice(8, 10));
-    let postDeadlineUnits = 0;
-    for (let day = deadlineDay + 1; day <= daysInMonth; day += 1) {
-      postDeadlineUnits += Number(dailyUnitsMap[day]) || 0;
-    }
-    return {
-      isOver13: postDeadlineUnits > 13,
-      applicableUnits: postDeadlineUnits,
-      reason: 'EXPIRED_DURING_MONTH'
-    };
-  }
-
-  return { isOver13: false, applicableUnits: 0, reason: 'WITHIN_LIMIT' };
+/** 対象期間の説明（例: 対象期間: 12/5〜12/31（12/4以前は非合算）） */
+export function describeMonth13Window(info) {
+  const range = formatMonth13Window(info);
+  if (!range) return '';
+  const excluded = info.excludedBeforeDate ? `（${shortMonthDay(info.excludedBeforeDate)}以前は非合算）` : '';
+  return `対象期間: ${range}${excluded}`;
 }
 
 /**
@@ -657,18 +717,101 @@ export function getPatientDefaultUnits(patient) {
 }
 
 /**
- * 実施日時点で月13単位制限の対象か（個別指定、または標準算定日数超過後）
+ * 実施日時点で月13単位制限の対象か（個別指定、または標準算定日数超過後）。
+ * 介護保険の区分は参照しない。満了日当日は false、翌日以降が true。
  * @param {Object} patient
  * @param {string|Date} sessionDateStr
  * @returns {boolean}
  */
 export function isMonth13LimitActiveOnDate(patient, sessionDateStr) {
   if (!patient || patient.diseaseType === 'ANALGESIA') return false;
-  if (patient.force13Limit === true || patient.force13UnitsLimit === true) return true;
-  // 医療のみ（NONE）は期限超過後も13単位制限の対象外
-  if (!isCareInsuredPatient(patient)) return false;
+  if (isForced13Patient(patient)) return true;
   const dl = calculatePatientDeadlines(patient, sessionDateStr);
   return Boolean(dl.isLimitExceeded);
+}
+
+/**
+ * 月13単位制限に対する配置・変更・移動の事前判定（純粋関数）。
+ * dailyUnitsMap は操作前の対象月の日別個別リハ単位（未来の予定日を含む）。
+ * @param {Object} patient
+ * @param {{
+ *   year?: number, month?: number, targetDateStr: string, newUnits: number,
+ *   dailyUnitsMap?: Object|number[], existingTargetUnits?: number,
+ *   sourceDateStr?: string|null, sourceUnits?: number, lane?: string
+ * }} options
+ *   existingTargetUnits: targetDateStr 上で置き換えられる同一患者の既存単位
+ *   sourceDateStr / sourceUnits: 移動元の枠。同月かつ維持期対象日のときだけ差し引く
+ *   lane: 'ANALGESIA' / 'DIALYSIS' のときは対象外
+ */
+export function evaluateMonth13Placement(patient, {
+  year, month, targetDateStr, newUnits, dailyUnitsMap = {},
+  existingTargetUnits = 0, sourceDateStr = null, sourceUnits = 0, lane = ''
+} = {}) {
+  const max = REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX;
+  const target = normalizeDateString(targetDateStr);
+  // 対象日が属する月を優先し、別月の日別マップと混ざらないようにする
+  const y = target ? Number(target.slice(0, 4)) : Number(year);
+  const m = target ? Number(target.slice(5, 7)) : Number(month);
+  const win = resolveMonth13Window(patient, y, m);
+  const added = Math.max(0, Number(newUnits) || 0);
+  const info = {
+    windowStart: win.windowStart,
+    windowEnd: win.windowEnd,
+    excludedBeforeDate: win.excludedBeforeDate,
+    limitDateStr: win.limitDateStr,
+    max
+  };
+  const pass = (reason) => ({
+    allowed: true, reason, code: '', warning: '', currentApplicable: 0, projected: added,
+    remaining: max, message: '', ...info
+  });
+
+  const laneKey = String(lane || '').toUpperCase();
+  if (laneKey === 'ANALGESIA' || laneKey === 'DIALYSIS') return pass('NOT_APPLICABLE');
+  if (!target) return pass('NOT_APPLICABLE');
+  if (!isMonth13LimitActiveOnDate(patient, target)) {
+    if (win.inactiveStatus === 'NOT_APPLICABLE' || win.inactiveStatus === 'NO_START_DATE') {
+      return pass(win.inactiveStatus);
+    }
+    return pass('BEFORE_MAINTENANCE');
+  }
+  const currentApplicable = sumWindowUnits(win, dailyUnitsMap);
+  const inWindow = (dateStr) => Boolean(dateStr)
+    && dateStr >= win.windowStart && dateStr <= win.windowEnd
+    && isMonth13LimitActiveOnDate(patient, dateStr);
+  let subtracted = Math.max(0, Number(existingTargetUnits) || 0);
+  const source = normalizeDateString(sourceDateStr);
+  if (inWindow(source)) subtracted += Math.max(0, Number(sourceUnits) || 0);
+  const projected = Math.max(0, currentApplicable - subtracted) + added;
+  const remaining = Math.max(0, max - projected);
+  const range = formatMonth13Window(info);
+  const result = { currentApplicable, projected, remaining, code: '', warning: '', reason: win.reason, ...info };
+
+  if (projected > max) {
+    if (currentApplicable > max && projected < currentApplicable) {
+      return {
+        ...result, allowed: true, warning: 'OVER_13',
+        message: `維持期 ${range}：${projected}/${max}単位（なお超過中です）`
+      };
+    }
+    return {
+      ...result, allowed: false, code: 'EXCEEDS_13',
+      message: `月13単位制限を超えるため保存できません（維持期 ${range}／現在 ${currentApplicable}単位 → 変更後 ${projected}単位／上限 ${max}単位）`
+    };
+  }
+  if (projected === max) {
+    return {
+      ...result, allowed: true, warning: 'REACHED_13',
+      message: `維持期 ${range}：${projected}/${max}単位（上限到達）`
+    };
+  }
+  if (projected >= MONTH13_NEAR_UNITS) {
+    return {
+      ...result, allowed: true, warning: 'NEAR_13',
+      message: `維持期 ${range}：${projected}/${max}単位（残り${remaining}単位）`
+    };
+  }
+  return { ...result, allowed: true, message: '' };
 }
 
 /**
@@ -731,7 +874,7 @@ export function getSuggestedPlacementUnits(patient, sessionDateStr, dailyUnitsMa
       blocked: true,
       applicableUnits,
       remaining: 0,
-      message: `月13単位制限の上限に達しています（適用累計: ${applicableUnits}単位）。これ以上配置できません。`
+      message: `月13単位制限の上限に達しているため配置できません（維持期 ${formatMonth13Window(check)}／現在 ${applicableUnits}単位／上限 ${maxMonthly}単位）`
     };
   }
 
@@ -745,7 +888,7 @@ export function getSuggestedPlacementUnits(patient, sessionDateStr, dailyUnitsMa
     applicableUnits,
     remaining,
     message: capped
-      ? `月13単位制限のため ${units}単位で自動配置しました（適用累計 ${applicableUnits}→${applicableUnits + units}）`
+      ? `維持期 ${formatMonth13Window(check)}：残${remaining}単位のため${units}単位で配置しました。${maxMonthly}単位上限到達`
       : ''
   };
 }

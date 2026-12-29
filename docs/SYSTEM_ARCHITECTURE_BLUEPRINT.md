@@ -639,11 +639,15 @@ flowchart TD
 
 ### 5.4 月13単位ブレーキ
 
-`checkMonth13UnitsViolation` / `isMonth13LimitActiveOnDate` / `getSuggestedPlacementUnits`:
+`checkMonth13UnitsViolation` / `isMonth13LimitActiveOnDate` / `evaluateMonth13Placement` / `getSuggestedPlacementUnits`:
 
-- 対象: 標準日数満了後の要介護・要支援、または `force13Limit`
+- 対象: 介護保険の有無・点数減算とは独立して、維持期（標準算定日数超過後）に入った**全患者**。`isCareInsuredPatient` は点数減算（`getDailyBasePoints` / `calculateMaintenanceSplit` / Excel 振り分け）専用。
+- `force13Limit`（旧キー `force13UnitsLimit` も引き継ぐ）は期限日に関わらず当月全日が対象。
 - 上限: `REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX = 13`
-- 消炎単位は含めない（個別リハのみ）
+- 消炎鎮痛・透析枠は含めない（個別リハのみ）。月内の未来予定も合算。
+- 境界: `limitDateStr` が期限最終日。12/4 満了なら 12/4 以前は非合算、対象期間は `windowStart=12/5`〜`windowEnd=12/31`。`limitDateStr` より後の入力だけを制限する。
+- ハードブロック: `evaluateMonth13Placement` は `projected > 13` を `EXCEEDS_13` で拒否する。例外は既存超過（`currentApplicable > 13`）を減らす操作のみ。全入力経路（`timetable.js` の配置・単位変更・移動・入れ替え、`slotModal.js` の保存、`scheduleView.js` の予約一括反映）が `js/views/schedule/month13Guard.js` 経由で当月全日分を判定する。窓外月は `loadMonthOnDemand` で読込んでから判定する。
+- 警告表示: 本日の時間割（`getMonth13Badge`、維持期対象日のカードのみ）、月間単位表（`buildMaint13MeterHtml`）、収益ダッシュボード（`collectMonth13Alerts`。収益計算とは独立）。
 
 ### 5.5 透析・装具定数（`ORTHOTICS_RULES`）
 

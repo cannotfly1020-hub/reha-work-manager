@@ -659,7 +659,7 @@ padding-right: 4px;
 }
 .table-monthly .maint13-meter {
   width: 100%;
-  max-width: 54px;
+  max-width: 80px;
   margin: 0 auto;
   border-radius: 3px;
   padding: 1px 2px 2px;
@@ -667,12 +667,34 @@ padding-right: 4px;
 }
 .table-monthly .maint13-meter-top {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: baseline;
   gap: 2px;
-  font-size: 0.58rem;
+  font-size: 0.62rem;
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.table-monthly .maint13-status { font-weight: 900; }
+.table-monthly .maint13-window,
+.table-monthly .maint13-excluded {
+  margin-top: 1px;
+  font-size: 0.55rem;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: #475569;
+  letter-spacing: -0.02em;
+}
+.table-monthly .maint13-window { font-weight: 700; }
+.table-monthly .maint13-excluded { color: #64748b; }
+.table-monthly .total-maint-caption { font-size: 0.55rem; font-weight: 700; margin-right: 1px; opacity: 0.7; }
+.table-monthly .maint13-missing {
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1.2;
 }
 .table-monthly .maint13-label {
   color: #64748b;
@@ -707,14 +729,24 @@ padding-right: 4px;
   background: #fffbeb;
   box-shadow: inset 0 0 0 1px #fbbf24;
 }
-.table-monthly .maint13-near .maint13-frac { color: #b45309; }
+.table-monthly .maint13-near .maint13-meter-top { color: #b45309; }
+.table-monthly .maint13-limit {
+  background: #ffedd5;
+  box-shadow: inset 0 0 0 1.5px #ea580c;
+}
+.table-monthly .maint13-limit .maint13-meter-top { color: #c2410c; }
+.table-monthly .maint13-limit .maint13-bar > i { background: #ea580c; }
+.table-monthly tr.row-maint13-limit td.col-fixed,
+.table-monthly tr.row-maint13-limit td.col-total-units {
+  background: #fff7ed;
+}
 .table-monthly .maint13-near .maint13-bar > i { background: #f59e0b; }
 .table-monthly .maint13-over {
-  background: #fef2f2;
+  background: #fee2e2;
   box-shadow: inset 0 0 0 1px #f87171;
   animation: maint13-pulse 1.4s ease-in-out infinite;
 }
-.table-monthly .maint13-over .maint13-frac { color: #b91c1c; }
+.table-monthly .maint13-over .maint13-meter-top { color: #b91c1c; }
 .table-monthly .maint13-over .maint13-bar > i { background: #ef4444; width: 100% !important; }
 .table-monthly tr.row-maint13 td.col-total-units {
   background: linear-gradient(180deg, #f8fafc 0%, transparent 100%);
@@ -778,3 +810,56 @@ min-width: 95px;
 background-color: #f1f5f9;
 }
 
+
+/* 収益ダッシュボードの月13単位アラート */
+.month13-alert-panel {
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 0.74rem;
+  color: #475569;
+}
+.month13-alert-panel:empty { display: none; }
+.month13-alert-panel.has-alerts { background: #fff7ed; border-color: #fb923c; padding: 6px 10px; }
+.m13-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.m13-head strong { color: #0f172a; }
+.m13-head-empty strong { color: #64748b; }
+.m13-count-over { color: #b91c1c; font-weight: 800; }
+.m13-count-limit { color: #c2410c; font-weight: 800; }
+.m13-legend { margin-left: auto; color: #64748b; font-size: 0.68rem; }
+.m13-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-height: 84px;
+  overflow-y: auto;
+}
+.m13-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 2px;
+  border-radius: 4px;
+  white-space: nowrap;
+  color: #0f172a;
+}
+.m13-item-over { background: #fee2e2; border: 1px solid #ef4444; }
+.m13-item-limit { background: #ffedd5; border: 1px solid #f97316; }
+.m13-item-near { background: #fefce8; border: 1px solid #eab308; }
+.m13-item-tag { padding: 0 4px; border-radius: 3px; font-weight: 800; color: #fff; font-size: 0.68rem; }
+.m13-item-over .m13-item-tag { background: #dc2626; }
+.m13-item-limit .m13-item-tag { background: #ea580c; }
+.m13-item-near .m13-item-tag { background: #ca8a04; }
+.m13-item-units { font-weight: 900; font-variant-numeric: tabular-nums; }
+.m13-item-over .m13-item-units { color: #b91c1c; }
+.m13-item-limit .m13-item-units { color: #c2410c; }
+.m13-item-note { color: #64748b; font-size: 0.66rem; }
+.m13-near summary { cursor: pointer; margin-top: 2px; color: #a16207; font-weight: 700; }

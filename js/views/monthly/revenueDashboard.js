@@ -2,7 +2,11 @@
 // 月間収益の数値と本日内訳モーダル
 
 import { REHA_RULES } from '../../config/rules.js';
-import { calculatePatientDeadlines, getDailyBasePoints } from '../../core/deadlineCalc.js';
+import {
+  calculatePatientDeadlines, getDailyBasePoints, checkMonth13UnitsViolation,
+  formatMonth13Window, describeMonth13Window
+} from '../../core/deadlineCalc.js';
+import { sanitizeHtml } from '../../core/dataNormalizer.js';
 import { isInpatientOnDate } from '../../core/hospitalizationUtils.js';
 import { getLocalDateStr } from '../../core/dateUtils.js';
 import { monthlyState } from './monthlyState.js';
@@ -98,7 +102,82 @@ export function aggregateDashboardRevenue(aggregated, todayStr) {
   return { todayUnits, todayRevenue, monthUnits, monthRevenue, monthEarlyBonusYen };
 }
 
+/**
+ * 月13単位アラート対象を抽出する（収益計算とは独立・個別リハ単位のみ）
+ * alerts: 13単位以上。超過→上限到達、単位の多い順
+ * near: 11〜12単位
+ */
+export function collectMonth13Alerts(aggregated, year = aggregated?.year, month = aggregated?.month) {
+  const y = Number(year || monthlyState.year);
+  const m = Number(month || monthlyState.month);
+  const max = REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX;
+  const alerts = [];
+  const near = [];
+  Object.values(aggregated?.patientMap || {}).forEach((item) => {
+    const p = item?.patient;
+    if (!p || p.diseaseType === 'ANALGESIA') return;
+    const v = checkMonth13UnitsViolation(p, y, m, item.dailyRehaUnits || {});
+    if (!v.windowStart || v.applicableUnits < 11) return;
+    const row = {
+      patientId: p.id,
+      name: p.name || p.id,
+      applicableUnits: v.applicableUnits,
+      totalUnits: Number(item.rehaTotalUnits ?? 0) || 0,
+      windowStart: v.windowStart,
+      windowEnd: v.windowEnd,
+      excludedBeforeDate: v.excludedBeforeDate,
+      status: v.status
+    };
+    if (v.applicableUnits >= max) alerts.push(row);
+    else near.push(row);
+  });
+  const order = (a, b) => (b.applicableUnits - a.applicableUnits)
+    || String(a.name).localeCompare(String(b.name), 'ja');
+  return { alerts: alerts.sort(order), near: near.sort(order) };
+}
+
+function buildMonth13AlertItem(row) {
+  const max = REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX;
+  const tone = row.status === 'OVER_13' ? 'over' : (row.status === 'REACHED_13' ? 'limit' : 'near');
+  const tag = tone === 'over' ? '⚠️超過' : (tone === 'limit' ? '上限' : `残${max - row.applicableUnits}`);
+  const excluded = row.totalUnits - row.applicableUnits;
+  const note = excluded > 0
+    ? `<span class="m13-item-note">月総${row.totalUnits}・期限前${excluded}は対象外</span>`
+    : '<span class="m13-item-note">月総単位と同じ</span>';
+  const title = `${describeMonth13Window(row)}／対象単位 ${row.applicableUnits}・当月総単位 ${row.totalUnits}`;
+  return `<li class="m13-item m13-item-${tone}" title="${sanitizeHtml(title)}">`
+    + `<span class="m13-item-tag">${tag}</span>`
+    + `<strong>${sanitizeHtml(row.name)}</strong>`
+    + `<span>${formatMonth13Window(row)}</span>`
+    + `<span class="m13-item-units">${row.applicableUnits}/${max}</span>`
+    + `${note}</li>`;
+}
+
+export function buildMonth13AlertPanelHtml({ alerts, near }) {
+  const nearHtml = near.length
+    ? `<details class="m13-near"><summary>11〜12単位の注意患者 ${near.length}名</summary>`
+      + `<ul class="m13-list">${near.map(buildMonth13AlertItem).join('')}</ul></details>`
+    : '';
+  if (!alerts.length) {
+    return `<div class="m13-head m13-head-empty"><strong>月13単位 上限・超過アラート</strong>`
+      + '<span>上限到達・超過患者なし</span></div>' + nearHtml;
+  }
+  const overCount = alerts.filter((r) => r.status === 'OVER_13').length;
+  return `<div class="m13-head"><strong>月13単位 上限・超過アラート</strong>`
+    + `<span class="m13-count-over">14+超過 ${overCount}名</span>`
+    + `<span class="m13-count-limit">13上限到達 ${alerts.length - overCount}名</span>`
+    + '<span class="m13-legend">単位数は維持期対象期間の個別リハのみ</span></div>'
+    + `<ul class="m13-list">${alerts.map(buildMonth13AlertItem).join('')}</ul>` + nearHtml;
+}
+
 export function renderRevenueDashboard(aggregated) {
+  const alertPanel = document.getElementById('month13AlertPanel');
+  if (alertPanel) {
+    const result = collectMonth13Alerts(aggregated);
+    alertPanel.classList.toggle('has-alerts', result.alerts.length > 0);
+    alertPanel.innerHTML = buildMonth13AlertPanelHtml(result);
+  }
+
   const todayStr = getLocalDateStr();
   const billed = aggregateDashboardRevenue(aggregated, todayStr);
   const todayUnits = billed.todayUnits;

@@ -13,8 +13,12 @@ import {
   setScheduleSlot,
   addAnalgesiaPatient,
   getAnalgesiaSlotPatients,
-  slotRangeOverlaps
+  slotRangeOverlaps,
+  getPatientMonthDailyRehaUnitsMap
 } from '../store/scheduleStore.js';
+import { evaluateMonth13Placement } from '../core/validator.js';
+import { formatMonth13Window } from '../core/deadlineCalc.js';
+import { deferUntilScheduleMonthLoaded, monthOfDate } from './schedule/month13Guard.js';
 import { setupSlotModalListeners } from './modals/slotModal.js';
 import { setupStaffSettingsModalListeners } from './modals/staffModal.js';
 import { setupAnalgesiaModalListeners } from './modals/analgesiaModal.js';
@@ -109,9 +113,17 @@ function handleSyncAppointmentsToSchedule() {
     return;
   }
 
+  if (deferUntilScheduleMonthLoaded(currentDateStr, () => {
+    if (scheduleState.dateStr === currentDateStr) handleSyncAppointmentsToSchedule();
+  })) return;
+
   const schedule = getDailySchedule(currentDateStr);
   let appliedCount = 0;
   let skippedCount = 0;
+  const { year, month } = monthOfDate(currentDateStr);
+  const day = Number(currentDateStr.slice(8, 10));
+  const monthMaps = new Map();
+  const month13Skips = [];
 
   appointments.forEach((apt) => {
     if (!apt?.patientId || !getPatientById(apt.patientId)) {
@@ -166,6 +178,20 @@ function handleSyncAppointmentsToSchedule() {
       return;
     }
 
+    const patient = getPatientById(apt.patientId);
+    if (!monthMaps.has(patient.id)) {
+      monthMaps.set(patient.id, { ...getPatientMonthDailyRehaUnitsMap(patient.id, year, month) });
+    }
+    const dailyUnitsMap = monthMaps.get(patient.id);
+    const monthCheck = evaluateMonth13Placement(patient, {
+      year, month, targetDateStr: currentDateStr, newUnits: units, dailyUnitsMap
+    });
+    if (!monthCheck.allowed) {
+      skippedCount += 1;
+      month13Skips.push(`${patient.name}（維持期 ${formatMonth13Window(monthCheck)}／現在 ${monthCheck.currentApplicable}/${monthCheck.max}単位）`);
+      return;
+    }
+
     const timeNote = `[予約 ${apt.startTime}〜] ${apt.notes || ''}`.trim();
     const cellData = {
       itemType: 'PATIENT',
@@ -180,6 +206,7 @@ function handleSyncAppointmentsToSchedule() {
       return;
     }
 
+    dailyUnitsMap[day] = (dailyUnitsMap[day] || 0) + units;
     if (!schedule[targetTherapistId]) schedule[targetTherapistId] = {};
     for (let offset = 0; offset < units; offset += 1) {
       const idx = slotIndex + offset;
@@ -194,6 +221,9 @@ function handleSyncAppointmentsToSchedule() {
     `✅ 外来予約 ${appointments.length}件中 ${appliedCount}件を時間割に反映しました（${skippedCount}件スキップ）`,
     appliedCount > 0 ? 'success' : 'warn'
   );
+  if (month13Skips.length > 0) {
+    showToast(`⛔ 月13単位制限のため反映しなかった予約: ${month13Skips.join('、')}`, 'error', 8000);
+  }
 
   if (appliedCount > 0 && typeof window.triggerDailyBackup === 'function') {
     window.triggerDailyBackup();
@@ -254,6 +284,10 @@ export function initScheduleView() {
 }
 
 export function renderScheduleView() {
+  const shownDate = scheduleState.dateStr;
+  deferUntilScheduleMonthLoaded(shownDate, () => {
+    if (scheduleState.dateStr === shownDate) renderScheduleView();
+  });
   bindSyncButtonListener();
   renderDailyKPIStrip();
   updateSyncAppointmentBadge();

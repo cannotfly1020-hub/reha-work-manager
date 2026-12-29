@@ -2,7 +2,10 @@
 // 疾患別リハ算定期限の接近バッジ／ツールチップ（読み取り専用・deadlineCalc 利用）
 
 import { REHA_RULES } from '../../config/rules.js';
-import { calculatePatientDeadlines } from '../../core/deadlineCalc.js';
+import {
+  calculatePatientDeadlines, checkMonth13UnitsViolation, isMonth13LimitActiveOnDate,
+  describeMonth13Window
+} from '../../core/deadlineCalc.js';
 import { sanitizeHtml } from '../../core/dataNormalizer.js';
 import { evaluatePatientStatus } from '../../store/patientStore.js';
 
@@ -137,4 +140,33 @@ export function buildDeadlineBadgeHtml(urgency) {
       ? 'badge-deadline badge-deadline-danger'
       : 'badge-deadline badge-deadline-warn');
   return `<span class="${cls}" title="${sanitizeHtml(urgency.title || '')}">${sanitizeHtml(urgency.badgeText)}</span>`;
+}
+
+/**
+ * 時間割カードの月13単位バッジ情報。
+ * 表示日が維持期前、または11単位未満なら null。
+ * @param {object} patient
+ * @param {string} dateStr 表示中の時間割日付
+ * @param {Object|number[]} dailyUnitsMap 当月の日別個別リハ単位
+ */
+export function getMonth13Badge(patient, dateStr, dailyUnitsMap) {
+  const d = String(dateStr || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  if (!isMonth13LimitActiveOnDate(patient, d)) return null;
+  const v = checkMonth13UnitsViolation(patient, Number(d.slice(0, 4)), Number(d.slice(5, 7)), dailyUnitsMap || {});
+  const n = v.applicableUnits;
+  const max = REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX;
+  let tone = '';
+  let text = '';
+  if (v.status === 'OVER_13') { tone = 'over'; text = `⚠️${n}/${max} 超過`; }
+  else if (v.status === 'REACHED_13') { tone = 'limit'; text = `${n}/${max} 上限`; }
+  else if (v.status === 'NEAR_13') { tone = 'near'; text = `維持 ${n}/${max}`; }
+  else return null;
+  return { tone, text, title: `月13単位 ${n}/${max}／${describeMonth13Window(v)}`, violation: v };
+}
+
+/** 時間割カード用の月13単位バッジ HTML */
+export function buildMonth13BadgeHtml(badge) {
+  if (!badge) return '';
+  return `<span class="badge-month13 badge-month13-${badge.tone}" title="${sanitizeHtml(badge.title)}">${sanitizeHtml(badge.text)}</span>`;
 }

@@ -916,7 +916,7 @@ function openPatientModal(patientId) {
     }
     syncStatusSelectStyle(statusSelect);
   }
-  document.getElementById('patientFormForce13').checked = Boolean(p?.force13Limit);
+  document.getElementById('patientFormForce13').checked = Boolean(p?.force13Limit) || p?.force13UnitsLimit === true;
   const defaultUnitsSelect = document.getElementById('patientFormDefaultUnits');
   if (defaultUnitsSelect) {
     const du = Number(p?.defaultUnits);

@@ -697,3 +697,35 @@ margin-left: 4px;
   color: #475569;
 }
 
+
+/* 時間割カードの月13単位バッジ */
+.badge-month13 {
+  display: inline-block;
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.6rem;
+  font-weight: 800;
+  line-height: 1.3;
+  padding: 0 3px;
+  border-radius: 3px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.badge-month13-near { background: #fef9c3; color: #a16207; border: 1px solid #eab308; }
+.badge-month13-limit { background: #ea580c; color: #fff; border: 1px solid #c2410c; }
+.badge-month13-over { background: #dc2626; color: #fff; border: 1px solid #991b1b; }
+.slot-month13-info {
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+.slot-month13-info.is-near { background: #fffbeb; color: #b45309; border-color: #fbbf24; }
+.slot-month13-info.is-limit { background: #ffedd5; color: #c2410c; border-color: #f97316; }
+.slot-month13-info.is-over { background: #fef2f2; color: #b91c1c; border-color: #ef4444; }

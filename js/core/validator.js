@@ -3,7 +3,10 @@
 // DOM・Storageに非依存の純粋検証ロジック（200行制限準拠・18単位警告撤廃・週108単位超過判定対応版）
 
 import { REHA_RULES, TIME_SLOTS } from '../config/rules.js';
-import { getDiffDays } from './deadlineCalc.js';
+import { getDiffDays, evaluateMonth13Placement } from './deadlineCalc.js';
+
+// 月13単位の事前ブロック判定（日付境界つき）。呼び出し元はこの判定を使う。
+export { evaluateMonth13Placement };
 
 /**
  * スロットIDと単位数から占有するスロットID一覧を取得する
@@ -125,6 +128,7 @@ export function validateDailyLimit(dailySchedule, patient, currentDate, newUnits
  * 対象は「標準算定日数超過」または「個別13単位指定」のみ。
  * 要介護・要支援であること自体では制限しない（点数減算とは独立）。
  * 医療保険のみ(NONE)でも日数超過後は本制限の対象となる。
+ * 日付境界を伴う入力判定は evaluateMonth13Placement を使う。
  */
 export function validateMonthly13Limit(monthlyCurrentUnits, patient, isLimitExceeded, newUnits, currentSlotUnits = 0) {
   const force13 = patient?.force13Limit === true || patient?.force13UnitsLimit === true;
@@ -135,7 +139,9 @@ export function validateMonthly13Limit(monthlyCurrentUnits, patient, isLimitExce
   const nextMonthly = monthlyCurrentUnits - currentSlotUnits + newUnits;
   const maxMonthly = REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX;
 
-  if (nextMonthly > maxMonthly) {
+  // 既に超過している既存データを減らす是正のみ許可
+  const isCorrection = monthlyCurrentUnits > maxMonthly && nextMonthly < monthlyCurrentUnits;
+  if (nextMonthly > maxMonthly && !isCorrection) {
     return {
       valid: false,
       message: `算定期限超過後の「月13単位制限」を超過します。（当月累計: ${monthlyCurrentUnits}単位 / 変更後: ${nextMonthly}単位）`

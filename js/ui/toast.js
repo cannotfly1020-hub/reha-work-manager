@@ -1,7 +1,7 @@
 // js/ui/toast.js
 // 画面共通のトースト通知
 
-export function showToast(message, type = 'info') {
+export function showToast(message, type = 'info', durationMs = 3500) {
   let container = document.getElementById('toastContainer');
   if (!container) {
     container = document.createElement('div');
@@ -20,5 +20,5 @@ export function showToast(message, type = 'info') {
     toast.style.transform = 'translateX(100%)';
     toast.style.transition = 'all 0.3s ease';
     setTimeout(() => toast.remove(), 300);
-  }, 3500);
+  }, durationMs);
 }

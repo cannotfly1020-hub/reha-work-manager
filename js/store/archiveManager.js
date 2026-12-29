@@ -137,6 +137,17 @@ export async function loadMonthOnDemand(year, month, options = {}) {
 }
 
 /**
+ * 指定年月のスケジュールがメモリ上で同期参照できるか
+ * @param {number} year
+ * @param {number} month 1-12
+ * @returns {boolean}
+ */
+export function isMonthScheduleResident(year, month) {
+  const ym = `${Number(year)}-${String(Number(month)).padStart(2, '0')}`;
+  return isDateStrInActiveWindow(`${ym}-01`) || onDemandMonths.has(ym);
+}
+
+/**
  * 年間推移など向け: 指定年の1〜12月を順にハイドレート
  * ループ中は途中パージを抑え、集計完了まで1〜12月をメモリに残す
  * @param {number} year

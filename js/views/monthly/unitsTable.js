@@ -3,7 +3,9 @@
 
 import { REHA_RULES } from '../../config/rules.js';
 import { sanitizeHtml, normalizeToKatakana } from '../../core/dataNormalizer.js';
-import { calculatePatientDeadlines, checkMonth13UnitsViolation } from '../../core/deadlineCalc.js';
+import {
+  calculatePatientDeadlines, checkMonth13UnitsViolation, formatMonth13Window, describeMonth13Window
+} from '../../core/deadlineCalc.js';
 import {
   isInpatientOnDate,
   getHospitalizationsInMonth,
@@ -882,6 +884,21 @@ export function syncMonthlyQuickFilterBar(counts, shownCount) {
  */
 export function buildMaint13MeterHtml(violation) {
   const reason = String(violation?.reason || '');
+  if (violation?.status === 'NO_START_DATE') {
+    return {
+      html: '<div class="maint13-meter maint13-missing" title="発症日・入院日が未設定のため月13単位を判定できません">起算日未設定</div>',
+      rowClass: '',
+      isSubject: false
+    };
+  }
+  if (violation?.isMonthEndExpiry) {
+    const [lm, ld] = violation.limitDateStr.slice(5).split('-').map(Number);
+    return {
+      html: `<div class="maint13-meter maint13-missing" title="${lm}/${ld}満了。当月は月13単位の対象日がありません">${lm}/${ld}満了<div class="maint13-window">当月対象なし</div></div>`,
+      rowClass: '',
+      isSubject: false
+    };
+  }
   const isSubject = reason === 'FORCE_13_LIMIT'
     || reason === 'EXPIRED_BEFORE_MONTH'
     || reason === 'EXPIRED_DURING_MONTH';
@@ -890,24 +907,34 @@ export function buildMaint13MeterHtml(violation) {
   }
   const units = Math.max(0, Number(violation.applicableUnits) || 0);
   const over = Boolean(violation.isOver13) || units > 13;
-  const near = !over && units >= 11;
+  const reached = !over && units === 13;
+  const near = !over && !reached && units >= 11;
   const pct = Math.min(100, Math.round((units / 13) * 100));
   let tone = 'ok';
-  if (over) tone = 'over';
-  else if (near) tone = 'near';
-  const warn = over ? '⚠️' : '';
-  const title = over
+  let label = `維持 ${units}/13`;
+  let status = '';
+  if (over) { tone = 'over'; label = `⚠️${units}/13`; status = '超過'; }
+  else if (reached) { tone = 'limit'; label = `${units}/13`; status = '上限'; }
+  else if (near) { tone = 'near'; label = `${units}/13`; status = `残${13 - units}`; }
+
+  const range = formatMonth13Window(violation);
+  const ex = violation.excludedBeforeDate;
+  const excluded = ex ? `${Number(ex.slice(5, 7))}/${Number(ex.slice(8, 10))}以前 非合算` : '';
+  const head = over
     ? `月13単位制限超過: ${units}/13`
-    : `維持期 月13単位進捗: ${units}/13`;
+    : (reached ? `月13単位の上限に到達: ${units}/13` : `維持期 月13単位進捗: ${units}/13`);
+  const title = [head, describeMonth13Window(violation)].filter(Boolean).join('／');
   const html = `
     <div class="maint13-meter maint13-${tone}" title="${sanitizeHtml(title)}">
       <div class="maint13-meter-top">
-        <span class="maint13-label">維持13</span>
-        <span class="maint13-frac">${units}<span class="maint13-den">/13</span>${warn}</span>
+        <span class="maint13-frac">${label}</span>${status ? ` <span class="maint13-status">${status}</span>` : ''}
       </div>
       <div class="maint13-bar" aria-hidden="true"><i style="width:${pct}%;"></i></div>
+      ${range ? `<div class="maint13-window">${sanitizeHtml(range)}</div>` : ''}
+      ${excluded ? `<div class="maint13-excluded">${sanitizeHtml(excluded)}</div>` : ''}
     </div>`;
-  const rowClass = over ? ' row-maint13-over' : (near ? ' row-maint13-near' : ' row-maint13');
+  const rowClass = over ? ' row-maint13-over'
+    : (reached ? ' row-maint13-limit' : (near ? ' row-maint13-near' : ' row-maint13'));
   return { html, rowClass, isSubject: true };
 }
 
@@ -979,7 +1006,8 @@ export function renderMonthlyUnitsTable(aggregated) {
     return;
   }
 
-  const totalColWidth = therapistFocus ? '72px' : '56px';
+  const hasMaintRows = (counts[MONTHLY_QUICK_FILTERS.MAINT_ALL] || 0) > 0;
+  const totalColWidth = hasMaintRows ? '84px' : (therapistFocus ? '72px' : '56px');
   const totalColLabel = therapistFocus ? '当人/全体' : '当月計';
 
   let html = `
@@ -1030,7 +1058,9 @@ export function renderMonthlyUnitsTable(aggregated) {
     const sessionDays = monthlyStats.sessionDays;
 
     const violation = checkMonth13UnitsViolation(p, monthlyState.year, monthlyState.month, dailyUnitsMap);
-    const maintMeter = buildMaint13MeterHtml(violation);
+    // 消炎・透析のみの患者には月13単位メーターを出さない
+    const hasReha = Boolean(item.hasRehaSlots) || Number(item.rehaTotalUnits || 0) > 0;
+    const maintMeter = hasReha ? buildMaint13MeterHtml(violation) : { html: '', rowClass: '', isSubject: false };
     const isNearLimit = maintMeter.isSubject
       && !violation.isOver13
       && violation.applicableUnits >= 11
@@ -1056,11 +1086,12 @@ export function renderMonthlyUnitsTable(aggregated) {
         <span class="total-therapist-all">全体:${allU}</span>
         ${maintMeter.html}
       `;
-    } else if (maintMeter.isSubject) {
+    } else if (maintMeter.html) {
       const toneClass = violation.isOver13 ? 'total-maint-over' : (isNearLimit ? 'total-maint-near' : 'total-maint-ok');
+      const unitTitle = totalTitle ? `当月総単位 ${item.totalUnits}（${totalTitle}）` : sessionTitle;
       totalBadge = `
         <div class="total-with-maint">
-          <span class="${toneClass}" title="${sanitizeHtml(totalTitle || sessionTitle)}">${item.totalUnits}${violation.isOver13 ? '⚠️' : ''}</span>
+          <span class="${toneClass}" title="${sanitizeHtml(unitTitle)}">${maintMeter.isSubject && violation.excludedBeforeDate ? '<small class="total-maint-caption">総</small>' : ''}${item.totalUnits}${violation.isOver13 ? '⚠️' : ''}</span>
           ${maintMeter.html}
         </div>
       `;

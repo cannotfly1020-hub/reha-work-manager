@@ -227,6 +227,8 @@ export function getAllPatients(includeDiscontinued = true) {
         // 主担当: 旧キーのみのデータは mainTherapistId へ補完（1キー統一）
         mainTherapistId: resolveMainTherapistIdFromPatient(p)
       };
+      // 旧キー force13UnitsLimit を force13Limit へ引き継ぐ
+      if (p.force13UnitsLimit === true) next.force13Limit = true;
       // 配列がある既存レコードだけ正規化。未定義の旧データへ空配列は付けない
       if (Array.isArray(p.hospitalizations)) {
         next.hospitalizations = normalizeHospitalizations(p.hospitalizations);
@@ -336,7 +338,13 @@ export function upsertPatient(rawData) {
     plannedDischargeDate: exitDate,
     discontinuedDate: exitDate,
     endDate: exitDate,
-    force13Limit: Boolean(rawData.force13Limit),
+    // 旧キー force13UnitsLimit も force13Limit へ統合。両キー未指定の更新では既存値を保持
+    force13Limit: (() => {
+      if (rawData.force13UnitsLimit === true) return true;
+      if (rawData.force13Limit !== undefined) return Boolean(rawData.force13Limit);
+      if (rawData.force13UnitsLimit !== undefined) return Boolean(rawData.force13UnitsLimit);
+      return prev?.force13UnitsLimit === true;
+    })(),
     defaultUnits: (() => {
       const rawUnits = Number(rawData.defaultUnits);
       if (!Number.isFinite(rawUnits)) return 3;

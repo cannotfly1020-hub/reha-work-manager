@@ -112,7 +112,7 @@ export const REHA_RULES = {
     NONE: { code: 'NONE', label: 'なし(医療のみ)' },
     SUPPORT: { code: 'SUPPORT', label: '要支援' },
     CARE: { code: 'CARE', label: '要介護' },
-    // 介護保険 申請中（認定結果待ち）: 算定期限後の維持期減算・13単位は要支援/要介護と同様に扱う
+    // 介護保険 申請中（認定結果待ち）: 算定期限後の維持期減算は要支援/要介護と同様に扱う（月13単位は区分に関わらず対象）
     APPLYING: { code: 'APPLYING', label: '介護保険 申請中', shortLabel: '申請中' }
   },
 
@@ -124,7 +124,7 @@ export const REHA_RULES = {
 
   // 算定・人員基準上限
   LIMITS: {
-    MONTHLY_MAINTENANCE_MAX: 13,   // 日数超過・介護保険対象者の月間上限単位
+    MONTHLY_MAINTENANCE_MAX: 13,   // 標準算定日数超過後の全患者の月間上限単位（介護保険の有無とは独立）
     DAILY_STANDARD: 6,             // 患者1日標準上限（120分）
     DAILY_ACUTE_MAX: 9,            // 発症14日以内の急性期特例（180分）
     THERAPIST_DAILY_STANDARD: 18,  // セラピスト1日標準（目安）

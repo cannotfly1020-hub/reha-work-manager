@@ -12,7 +12,13 @@ import {
   findPatientMonthlyPlanDate, hasPatientPastPlan, hasPatientPlan2History, isNonPatientBlock, slotRangeOverlaps,
   getPatientMonthDailyRehaUnitsMap
 } from '../../store/scheduleStore.js';
-import { evaluateRecommendedPlan, getSuggestedPlacementUnits } from '../../core/deadlineCalc.js';
+import {
+  evaluateRecommendedPlan, getSuggestedPlacementUnits, formatMonth13Window, describeMonth13Window
+} from '../../core/deadlineCalc.js';
+import {
+  deferUntilScheduleMonthLoaded, guardMonth13Placement, notifyMonth13Warning,
+  resolveMonth13OnDate, isSamePatientId
+} from '../schedule/month13Guard.js';
 import {
   validateTimeConflict, validateDailyLimit, validateTherapistWorkload, validateMonthlyPlanLimit
 } from '../../core/validator.js';
@@ -44,7 +50,7 @@ export function setupSlotModalListeners(onUpdate) {
   btnDelete?.addEventListener('click', () => {
     if (!activeModalSlot) return;
     const currentDateStr = getCurrentDateContext();
-    const cleared = clearScheduleSlot(currentDateStr, activeModalSlot.therapistId, activeModalSlot.slotId);
+    const cleared = clearScheduleSlot(activeModalSlot.dateStr || currentDateStr, activeModalSlot.therapistId, activeModalSlot.slotId);
     modal?.classList.remove('active');
     if (!cleared) {
       if (typeof onScheduleUpdatedCallback === 'function') onScheduleUpdatedCallback();
@@ -163,6 +169,7 @@ export function setupSlotModalListeners(onUpdate) {
       e.target.style.background = '#e0f2fe';
       const unitInput = document.getElementById('slotUnitsInput');
       if (unitInput) unitInput.value = e.target.dataset.unit;
+      updateModalMonth13Info(document.getElementById('slotPatientId')?.value || '');
     });
   });
 
@@ -275,6 +282,50 @@ function applySelectedPatientId(selectedId) {
 }
 
 /**
+ * コマ編集モーダルの入力内容で月13単位を判定する。
+ * 元のコマが同一患者のときだけ、その単位を差し引く（別日なら sourceDateStr で扱う）。
+ */
+function evaluateModalMonth13(patient, patientId, dateStr, units) {
+  const orig = activeModalSlot?.currentItem;
+  const origDate = activeModalSlot?.dateStr || dateStr;
+  const samePatient = orig && !isNonPatientBlock(orig) && isSamePatientId(orig.patientId, patientId);
+  const origUnits = samePatient ? safeParseInt(orig.units, 1) : 0;
+  const options = { targetDateStr: dateStr, newUnits: units };
+  if (origDate === dateStr) options.existingTargetUnits = origUnits;
+  else if (samePatient) Object.assign(options, { sourceDateStr: origDate, sourceUnits: origUnits });
+  return guardMonth13Placement(patient, patientId, options);
+}
+
+/** 維持期対象患者の対象期間・現在単位・残単位をモーダル内に表示する */
+function updateModalMonth13Info(patientId) {
+  const patientInfoEl = document.getElementById('slotPatientInfo');
+  if (!patientInfoEl) return;
+  patientInfoEl.querySelector('.slot-month13-info')?.remove();
+  const patient = patientId ? getPatientById(patientId) : null;
+  if (!patient) return;
+  const dateStr = getCurrentDateContext();
+  const status = resolveMonth13OnDate(patient, patientId, dateStr);
+  if (!status?.windowStart) return;
+
+  const units = Math.max(1, safeParseInt(document.getElementById('slotUnitsInput')?.value, 1));
+  const check = evaluateModalMonth13(patient, patientId, dateStr, units);
+  const current = status.applicableUnits;
+  const remaining = Math.max(0, check.max - current);
+  let tone = '';
+  if (!check.allowed || current > check.max) tone = ' is-over';
+  else if (check.projected === check.max) tone = ' is-limit';
+  else if (check.projected >= 11) tone = ' is-near';
+  const after = check.allowed
+    ? `保存後 ${check.projected}/${check.max}`
+    : `保存後 ${check.projected}/${check.max} は上限超過のため保存できません`;
+  const text = `維持期 ${formatMonth13Window(status)}：現在 ${current}/${check.max}単位・残 ${remaining}単位（${after}）`;
+  patientInfoEl.insertAdjacentHTML(
+    'beforeend',
+    `<div class="slot-month13-info${tone}" title="${sanitizeHtml(describeMonth13Window(status))}">${sanitizeHtml(text)}</div>`
+  );
+}
+
+/**
  * セレクトから患者を確定（Enter用）。候補が無ければ false
  * @returns {boolean}
  */
@@ -323,16 +374,20 @@ function setSlotEditMode(mode) {
 
 function handleSlotFormSubmit() {
   if (!activeModalSlot) return;
+  if (!document.getElementById('modalSlotEdit')?.classList.contains('active')) return;
   if (document.getElementById('btnSlotTypeTask')?.classList.contains('active')) {
     handleTaskSlotSubmit();
     return;
   }
 
   const currentDateStr = getCurrentDateContext();
+  if (deferUntilScheduleMonthLoaded(currentDateStr, handleSlotFormSubmit)) return;
   const modal = document.getElementById('modalSlotEdit');
   const planSelect = document.getElementById('slotBillingPlanSelect');
   const patientId = document.getElementById('slotPatientId')?.value || '';
-  const units = safeParseInt(document.getElementById('slotUnitsInput')?.value, 1);
+  const units = Math.max(1, safeParseInt(document.getElementById('slotUnitsInput')?.value, 1));
+  const origDateStr = activeModalSlot.dateStr || currentDateStr;
+  const isDateChanged = origDateStr !== currentDateStr;
   const note = document.getElementById('slotNoteInput')?.value || '';
 
   // 厳格防御：チェックボックスがONの時のみ計画書区分を採用
@@ -350,20 +405,21 @@ function handleSlotFormSubmit() {
   const dailySchedule = getDailySchedule(currentDateStr);
   const origTherapist = activeModalSlot.therapistId;
   const origSlot = activeModalSlot.slotId;
-  const isRelocated = origTherapist !== newTherapistId || origSlot !== newSlotId;
+  const isRelocated = isDateChanged || origTherapist !== newTherapistId || origSlot !== newSlotId;
+  const sameDayEdit = Boolean(activeModalSlot.currentItem) && !isDateChanged;
 
-  const excludeSlotId = (activeModalSlot.currentItem && origTherapist === newTherapistId) ? origSlot : null;
+  const excludeSlotId = (sameDayEdit && origTherapist === newTherapistId) ? origSlot : null;
   const overlap = slotRangeOverlaps(dailySchedule, newTherapistId, newSlotId, units, excludeSlotId);
   if (overlap.blocked) {
     showToast(overlap.message, 'warn');
     return;
   }
 
-  const currentUnits = activeModalSlot.currentItem ? activeModalSlot.currentItem.units : 0;
+  const currentUnits = sameDayEdit ? activeModalSlot.currentItem.units : 0;
   const patient = getPatientById(patientId);
 
-  const excludeOrigTherapist = activeModalSlot.currentItem ? origTherapist : null;
-  const excludeOrigSlot = activeModalSlot.currentItem ? origSlot : null;
+  const excludeOrigTherapist = sameDayEdit ? origTherapist : null;
+  const excludeOrigSlot = sameDayEdit ? origSlot : null;
   const conflictCheck = validateTimeConflict(
     dailySchedule,
     newTherapistId,
@@ -386,9 +442,20 @@ function handleSlotFormSubmit() {
     }
   }
 
+  if (!patient) {
+    showToast('患者マスタに登録がないため保存できません', 'error');
+    return;
+  }
+  const monthCheck = evaluateModalMonth13(patient, patientId, currentDateStr, units);
+  if (!monthCheck.allowed) {
+    updateModalMonth13Info(patientId);
+    showToast(monthCheck.message, 'error');
+    return;
+  }
+
   if (billingPlan) {
     const [year, month] = currentDateStr.split('-').map(Number);
-    const excludeSlot = activeModalSlot.currentItem ? origSlot : '';
+    const excludeSlot = sameDayEdit ? origSlot : '';
     const existingDate = findPatientMonthlyPlanDate(patientId, year, month, currentDateStr, excludeSlot);
     const planCheckRes = validateMonthlyPlanLimit(billingPlan, existingDate);
     if (!planCheckRes.valid) {
@@ -413,7 +480,7 @@ function handleSlotFormSubmit() {
   if (workloadCheck.message) showToast(workloadCheck.message, 'warn');
 
   if (isRelocated && activeModalSlot.currentItem) {
-    clearScheduleSlot(currentDateStr, origTherapist, origSlot);
+    clearScheduleSlot(origDateStr, origTherapist, origSlot);
   }
 
   const facilityBilling = collectFacilitySlotBillingFields();
@@ -437,6 +504,7 @@ function handleSlotFormSubmit() {
   } else {
     showToast('スケジュールを保存しました', 'success');
   }
+  notifyMonth13Warning(monthCheck);
 
   // ★時間割保存後の最新データを当日バックアップファイルへ自動上書きトリガー
   if (typeof window.triggerDailyBackup === 'function') {
@@ -501,7 +569,7 @@ function handleTaskSlotSubmit() {
 }
 
 export function openSlotModal(therapistId, slotId, currentItem) {
-  activeModalSlot = { therapistId, slotId, currentItem };
+  activeModalSlot = { therapistId, slotId, currentItem, dateStr: getCurrentDateContext() };
   const modal = document.getElementById('modalSlotEdit');
   const titleEl = document.getElementById('slotModalTitle');
   const btnDelete = document.getElementById('btnDeleteSlot');
@@ -575,6 +643,7 @@ export function openSlotModal(therapistId, slotId, currentItem) {
   document.querySelectorAll('.btn-unit-select').forEach((b) => {
     b.style.background = b.dataset.unit == units ? '#e0f2fe' : '#fff';
   });
+  updateModalMonth13Info(pId);
 
   const noteInput = document.getElementById('slotNoteInput');
   if (noteInput) noteInput.value = currentItem?.note || '';
@@ -654,6 +723,11 @@ function populateModalPatientSelect(keyword = '', selectId = '') {
 }
 
 function updateModalPatientPlanRecommendation(pId) {
+  renderModalPatientPlanRecommendation(pId);
+  updateModalMonth13Info(pId);
+}
+
+function renderModalPatientPlanRecommendation(pId) {
   const currentDateStr = getCurrentDateContext();
   const patientInfoEl = document.getElementById('slotPatientInfo');
   const planCheck = document.getElementById('slotBillingPlanCheck');

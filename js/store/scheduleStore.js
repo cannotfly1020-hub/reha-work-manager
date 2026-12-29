@@ -2,7 +2,7 @@
 // 時間割コマCRUD・コマ移動・コマ入れ替え(SWAP)・消炎鎮痛CRUD・LocalStorage永続化・月間集計（消炎/疾患別自動完全分離対応・高速O(1)最適化版）
 
 import { TIME_SLOTS } from '../config/rules.js';
-import { normalizeDateString, safeParseInt } from '../core/dataNormalizer.js';
+import { normalizeDateString, normalizePatientId, safeParseInt } from '../core/dataNormalizer.js';
 import { storageGet, storageKeys } from '../core/storageAdapter.js';
 import { writeStorageItem } from './storageWrite.js';
 import { getPatientById } from './patientStore.js';
@@ -729,25 +729,35 @@ export function aggregateFromAppSchedule(year, month) {
  * @returns {Record<number, number>}
  */
 export function getPatientMonthDailyRehaUnitsMap(patientId, year, month) {
-  const map = {};
-  if (!patientId) return map;
+  if (!patientId) return {};
+  return getMonthDailyRehaUnitsByPatient(year, month)[normalizePatientId(patientId)] || {};
+}
+
+/**
+ * 当月の全患者の日別個別リハ単位マップ（キーは正規化した患者ID）。消炎・透析枠は含めない。
+ * @returns {Record<string, Record<number, number>>}
+ */
+export function getMonthDailyRehaUnitsByPatient(year, month) {
+  const byPatient = {};
   const y = safeParseInt(year);
   const m = safeParseInt(month);
-  if (!y || !m) return map;
+  if (!y || !m) return byPatient;
 
   const daysInMonth = new Date(y, m, 0).getDate();
   for (let day = 1; day <= daysInMonth; day += 1) {
     const dayStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const schedule = getDailySchedule(dayStr);
-    let dayUnits = 0;
     listTherapistIdsFromSchedule(schedule).forEach((tId) => {
       const slots = schedule[tId] || {};
       Object.values(slots).forEach((item) => {
-        if (!item?.patientId || item.patientId !== patientId || isNonPatientBlock(item)) return;
-        dayUnits += safeParseInt(item.units, 1);
+        if (!item?.patientId || isNonPatientBlock(item)) return;
+        const units = safeParseInt(item.units, 1);
+        if (units <= 0) return;
+        const key = normalizePatientId(item.patientId);
+        if (!byPatient[key]) byPatient[key] = {};
+        byPatient[key][day] = (byPatient[key][day] || 0) + units;
       });
     });
-    if (dayUnits > 0) map[day] = dayUnits;
   }
-  return map;
+  return byPatient;
 }

@@ -3,7 +3,7 @@
 // ★パレットからのドロップ即配置・月13単位スマートブレーキ・カード内クイック単位ボタン
 
 import { TIME_SLOTS, REHA_RULES, TOTAL_SLOT_COUNT, HALF_DAY_LEAVE_SLOTS } from '../../config/rules.js';
-import { sanitizeHtml, safeParseInt } from '../../core/dataNormalizer.js';
+import { sanitizeHtml, safeParseInt, normalizePatientId } from '../../core/dataNormalizer.js';
 import {
   getActiveTherapists, getTherapistById,
   isTherapistLunchSlot, resolveTherapistLunchBreak
@@ -13,20 +13,25 @@ import {
   getDailySchedule, moveScheduleSlot, swapScheduleSlots, checkSwapConflict,
   setScheduleSlot, addAnalgesiaPatient, getAnalgesiaSlotPatients,
   addDialysisPatient, getDialysisSlotPatients,
-  isNonPatientBlock, getSlotSpan, slotRangeOverlaps, getPatientMonthDailyRehaUnitsMap
+  isNonPatientBlock, getSlotSpan, slotRangeOverlaps, getPatientMonthDailyRehaUnitsMap,
+  getMonthDailyRehaUnitsByPatient
 } from '../../store/scheduleStore.js';
 import {
   calculatePatientDeadlines,
-  getSuggestedPlacementUnits,
-  isMonth13LimitActiveOnDate
+  getSuggestedPlacementUnits
 } from '../../core/deadlineCalc.js';
 import {
   getDiseaseLimitUrgency,
-  buildDeadlineBadgeHtml
+  buildDeadlineBadgeHtml,
+  getMonth13Badge,
+  buildMonth13BadgeHtml
 } from './deadlineUrgencyUi.js';
 import {
-  validateTimeConflict, validateDailyLimit, validateTherapistWorkload, validateMonthly13Limit
+  validateTimeConflict, validateDailyLimit, validateTherapistWorkload, evaluateMonth13Placement
 } from '../../core/validator.js';
+import {
+  deferUntilScheduleMonthLoaded, guardMonth13Placement, notifyMonth13Warning, monthOfDate
+} from './month13Guard.js';
 import {
   getTherapistWeeklyUnits,
   getTherapistWeeklyUnitsMeter,
@@ -116,7 +121,7 @@ function buildQuickUnitButtonsHtml(currentUnits) {
     </div>`;
 }
 
-export function buildSlotCardHtml(p, u, cellData, tId, slotId, isLunch = false) {
+export function buildSlotCardHtml(p, u, cellData, tId, slotId, isLunch = false, monthDailyUnits = {}) {
   const isOut = p.category === 'OUTPATIENT';
   const cardClass = isOut ? 'card-outpatient' : 'card-inpatient';
   const disRule = REHA_RULES.LIMIT_DAYS[p.diseaseType] || REHA_RULES.LIMIT_DAYS.ANALGESIA;
@@ -141,10 +146,13 @@ export function buildSlotCardHtml(p, u, cellData, tId, slotId, isLunch = false) 
   }
 
   const deadlineUrgency = getDiseaseLimitUrgency(p, scheduleState.dateStr);
-  const deadlineBadge = buildDeadlineBadgeHtml(deadlineUrgency);
-  const deadlineClass = deadlineUrgency?.cardClass ? ` ${deadlineUrgency.cardClass}` : '';
-  const deadlineTitleAttr = deadlineUrgency?.title
-    ? ` title="${sanitizeHtml(deadlineUrgency.title)}"`
+  // 維持期対象日のカードにだけ月13単位バッジを出す（維持期前の日は null）
+  const month13 = getMonth13Badge(p, scheduleState.dateStr, monthDailyUnits);
+  const deadlineBadge = month13 ? '' : buildDeadlineBadgeHtml(deadlineUrgency);
+  const deadlineClass = !month13 && deadlineUrgency?.cardClass ? ` ${deadlineUrgency.cardClass}` : '';
+  const cardTitle = [month13?.title, deadlineUrgency?.title].filter(Boolean).join(' / ');
+  const deadlineTitleAttr = cardTitle
+    ? ` title="${sanitizeHtml(cardTitle)}"`
     : '';
 
   // ★【セル枠完全密着の精密計算】
@@ -166,8 +174,10 @@ export function buildSlotCardHtml(p, u, cellData, tId, slotId, isLunch = false) 
           </div>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:4px; margin-top:2px;">
-          <div style="font-size:0.68rem; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1;">
-            ${sanitizeHtml(cellData.note || p.diseaseName || '')}
+          <div style="font-size:0.68rem; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1;${month13 ? ' display:flex; align-items:center; gap:3px;' : ''}">
+            ${month13
+              ? `${buildMonth13BadgeHtml(month13)}<span style="overflow:hidden; text-overflow:ellipsis; min-width:0;">${sanitizeHtml(cellData.note || p.diseaseName || '')}</span>`
+              : sanitizeHtml(cellData.note || p.diseaseName || '')}
           </div>
           ${buildQuickUnitButtonsHtml(u)}
         </div>
@@ -206,6 +216,8 @@ export function renderTimetableGrid() {
     html += '<div class="timetable-header th-dialysis" style="width:110px; background:#0284c7; color:#fff;">⚡ 透析運動</div>';
   }
 
+  const viewMonth = monthOfDate(scheduleState.dateStr);
+  const monthUnitsByPatient = getMonthDailyRehaUnitsByPatient(viewMonth.year, viewMonth.month);
   const coveredUntil = {};
   therapists.forEach((t) => {
     coveredUntil[t.id] = 0;
@@ -237,7 +249,10 @@ export function renderTimetableGrid() {
         const p = getPatientById(cellData.patientId) || { name: '未登録', category: 'OUTPATIENT', diseaseType: 'LOCOMOTIVE' };
         const u = Math.min(4, Math.max(1, safeParseInt(cellData.units, 1)));
         coveredUntil[tId] = index + u;
-        html += buildSlotCardHtml(p, u, cellData, tId, slot.id, isLunch);
+        html += buildSlotCardHtml(
+          p, u, cellData, tId, slot.id, isLunch,
+          monthUnitsByPatient[normalizePatientId(cellData.patientId)] || {}
+        );
       } else {
         html += `<div class="cell-slot${lunchCls}" data-therapist="${tId}" data-slot="${slot.id}"${lunchTitle}><button class="empty-slot-btn" data-therapist="${tId}" data-slot="${slot.id}">＋ 追加</button></div>`;
       }
@@ -286,10 +301,12 @@ function placePatientInstant(targetTId, targetSId, patientId) {
   }
 
   const dateStr = scheduleState.dateStr;
-  const [year, month] = dateStr.split('-').map(Number);
+  if (deferUntilScheduleMonthLoaded(dateStr, () => {
+    if (scheduleState.dateStr === dateStr && placePatientInstant(targetTId, targetSId, patientId)) renderScheduleView();
+  })) return false;
+  const { year, month } = monthOfDate(dateStr);
   const dailyMap = getPatientMonthDailyRehaUnitsMap(patientId, year, month);
   const suggestion = getSuggestedPlacementUnits(patient, dateStr, dailyMap);
-
   if (suggestion.blocked || suggestion.units < 1) {
     showToast(suggestion.message || '月13単位制限のため配置できません', 'error');
     return false;
@@ -316,18 +333,12 @@ function placePatientInstant(targetTId, targetSId, patientId) {
     return false;
   }
 
-  if (isMonth13LimitActiveOnDate(patient, dateStr)) {
-    const monthCheck = validateMonthly13Limit(
-      suggestion.applicableUnits,
-      patient,
-      true,
-      units,
-      0
-    );
-    if (!monthCheck.valid) {
-      showToast(monthCheck.message, 'error');
-      return false;
-    }
+  const monthCheck = evaluateMonth13Placement(patient, {
+    year, month, targetDateStr: dateStr, newUnits: units, dailyUnitsMap: dailyMap
+  });
+  if (!monthCheck.allowed) {
+    showToast(monthCheck.message, 'error');
+    return false;
   }
 
   const weeklyBefore = getTherapistWeeklyUnits(targetTId, dateStr);
@@ -348,8 +359,8 @@ function placePatientInstant(targetTId, targetSId, patientId) {
   if (!saved) return false;
 
   if (suggestion.capped && suggestion.message) {
-    showToast(suggestion.message, 'info');
-  } else {
+    showToast(`⚠️ ${suggestion.message}`, 'warn');
+  } else if (!notifyMonth13Warning(monthCheck)) {
     showToast(`${patient.name} を ${units}単位で配置しました`, 'success');
   }
   warnLunchBreakPlacement(targetTId, targetSId);
@@ -367,6 +378,9 @@ function placePatientInstant(targetTId, targetSId, patientId) {
 function changeSlotUnitsQuick(therapistId, slotId, newUnitsRaw) {
   const newUnits = Math.min(3, Math.max(1, safeParseInt(newUnitsRaw, 1)));
   const dateStr = scheduleState.dateStr;
+  if (deferUntilScheduleMonthLoaded(dateStr, () => {
+    if (scheduleState.dateStr === dateStr && changeSlotUnitsQuick(therapistId, slotId, newUnitsRaw)) renderScheduleView();
+  })) return false;
   const dailySchedule = getDailySchedule(dateStr);
   const currentItem = dailySchedule[therapistId]?.[slotId];
   if (!currentItem?.patientId || isNonPatientBlock(currentItem)) return false;
@@ -400,21 +414,14 @@ function changeSlotUnitsQuick(therapistId, slotId, newUnitsRaw) {
     return false;
   }
 
-  if (isMonth13LimitActiveOnDate(patient, dateStr)) {
-    const [year, month] = dateStr.split('-').map(Number);
-    const dailyMap = getPatientMonthDailyRehaUnitsMap(currentItem.patientId, year, month);
-    const suggestion = getSuggestedPlacementUnits(patient, dateStr, dailyMap);
-    const monthCheck = validateMonthly13Limit(
-      suggestion.applicableUnits,
-      patient,
-      true,
-      newUnits,
-      currentUnits
-    );
-    if (!monthCheck.valid) {
-      showToast(monthCheck.message, 'error');
-      return false;
-    }
+  const monthCheck = guardMonth13Placement(patient, currentItem.patientId, {
+    targetDateStr: dateStr,
+    newUnits,
+    existingTargetUnits: safeParseInt(currentItem.units, 1)
+  });
+  if (!monthCheck.allowed) {
+    showToast(monthCheck.message, 'error');
+    return false;
   }
 
   const weeklyBefore = getTherapistWeeklyUnits(therapistId, dateStr);
@@ -434,11 +441,29 @@ function changeSlotUnitsQuick(therapistId, slotId, newUnitsRaw) {
   });
   if (!saved) return false;
 
-  showToast(`${newUnits}単位に変更しました`, 'success');
+  if (!notifyMonth13Warning(monthCheck)) showToast(`${newUnits}単位に変更しました`, 'success');
   if (typeof window.triggerDailyBackup === 'function') {
     window.triggerDailyBackup();
   }
   return true;
+}
+
+/**
+ * ドラッグ移動・入れ替え時の月13単位判定
+ */
+function checkMonth13ForMove(item, fromDate) {
+  if (!item?.patientId || isNonPatientBlock(item)) return true;
+  const patient = getPatientById(item.patientId);
+  if (!patient) return true;
+  const units = safeParseInt(item.units, 1);
+  const result = guardMonth13Placement(patient, item.patientId, {
+    targetDateStr: scheduleState.dateStr,
+    newUnits: units,
+    sourceDateStr: fromDate,
+    sourceUnits: units
+  });
+  if (!result.allowed) showToast(result.message, 'error');
+  return result.allowed;
 }
 
 /**
@@ -520,7 +545,10 @@ function attachGridEventListeners(gridEl) {
         return;
       }
       e.stopPropagation();
-      const moveData = { type: 'MOVE_SLOT', fromTherapist: card.dataset.therapist, fromSlot: card.dataset.slot };
+      const moveData = {
+        type: 'MOVE_SLOT', fromTherapist: card.dataset.therapist, fromSlot: card.dataset.slot,
+        fromDate: scheduleState.dateStr
+      };
       e.dataTransfer.setData('application/json', JSON.stringify(moveData));
       e.dataTransfer.setData('text/plain', card.dataset.therapist + ':' + card.dataset.slot);
     });
@@ -563,7 +591,13 @@ function attachGridEventListeners(gridEl) {
 
       if (rawData?.type === 'MOVE_SLOT') {
         const { fromTherapist, fromSlot } = rawData;
+        const fromDate = rawData.fromDate || scheduleState.dateStr;
+        if (fromDate !== scheduleState.dateStr) {
+          showToast('別の日へはドラッグ移動できません', 'warn');
+          return;
+        }
         if (fromTherapist === targetTId && fromSlot === targetSId) return;
+        if (deferUntilScheduleMonthLoaded(fromDate, renderScheduleView)) return;
 
         const sched = getDailySchedule(scheduleState.dateStr);
         const sourceItem = sched[fromTherapist]?.[fromSlot];
@@ -590,6 +624,8 @@ function attachGridEventListeners(gridEl) {
             showToast(conflict.message || '衝突するため入れ替えできません', 'warn');
             return;
           }
+
+          if (!checkMonth13ForMove(sourceItem, fromDate) || !checkMonth13ForMove(targetItem, fromDate)) return;
 
           const swapped = swapScheduleSlots(
             scheduleState.dateStr, fromTherapist, fromSlot, targetTId, targetSId
@@ -633,6 +669,7 @@ function attachGridEventListeners(gridEl) {
             showToast(confCheck.message, 'error');
             return;
           }
+          if (!checkMonth13ForMove(sourceItem, fromDate)) return;
         }
 
         const moved = moveScheduleSlot(scheduleState.dateStr, fromTherapist, fromSlot, targetTId, targetSId);

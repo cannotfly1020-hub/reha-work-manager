@@ -93,6 +93,16 @@ export function normalizeDateString(dateInput) {
     return `${y}-${m}-${d}`;
   }
 
+  // ISO 日時文字列（2026-01-10T00:00:00.000Z 等）は記載された暦日を採用する
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[Tt ]\d{1,2}:\d{2}/);
+  if (isoMatch) {
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${isoMatch[1]}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
   // 8桁連続数字 (YYYYMMDD) の場合
   if (/^\d{8}$/.test(str)) {
     return `${str.slice(0, 4)}-${str.slice(4, 6)}-${str.slice(6, 8)}`;
