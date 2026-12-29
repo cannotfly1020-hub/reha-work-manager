@@ -30,7 +30,7 @@ import {
   validateTimeConflict, validateDailyLimit, validateTherapistWorkload, evaluateMonth13Placement
 } from '../../core/validator.js';
 import {
-  deferUntilScheduleMonthLoaded, guardMonth13Placement, notifyMonth13Warning, monthOfDate
+  blockIfScheduleMonthLoading, guardMonth13Placement, notifyMonth13Warning, monthOfDate
 } from './month13Guard.js';
 import {
   getTherapistWeeklyUnits,
@@ -301,9 +301,7 @@ function placePatientInstant(targetTId, targetSId, patientId) {
   }
 
   const dateStr = scheduleState.dateStr;
-  if (deferUntilScheduleMonthLoaded(dateStr, () => {
-    if (scheduleState.dateStr === dateStr && placePatientInstant(targetTId, targetSId, patientId)) renderScheduleView();
-  })) return false;
+  if (blockIfScheduleMonthLoading(dateStr, renderScheduleView)) return false;
   const { year, month } = monthOfDate(dateStr);
   const dailyMap = getPatientMonthDailyRehaUnitsMap(patientId, year, month);
   const suggestion = getSuggestedPlacementUnits(patient, dateStr, dailyMap);
@@ -378,9 +376,7 @@ function placePatientInstant(targetTId, targetSId, patientId) {
 function changeSlotUnitsQuick(therapistId, slotId, newUnitsRaw) {
   const newUnits = Math.min(3, Math.max(1, safeParseInt(newUnitsRaw, 1)));
   const dateStr = scheduleState.dateStr;
-  if (deferUntilScheduleMonthLoaded(dateStr, () => {
-    if (scheduleState.dateStr === dateStr && changeSlotUnitsQuick(therapistId, slotId, newUnitsRaw)) renderScheduleView();
-  })) return false;
+  if (blockIfScheduleMonthLoading(dateStr, renderScheduleView)) return false;
   const dailySchedule = getDailySchedule(dateStr);
   const currentItem = dailySchedule[therapistId]?.[slotId];
   if (!currentItem?.patientId || isNonPatientBlock(currentItem)) return false;
@@ -520,6 +516,19 @@ function attachTherapistHeaderAccordion(gridEl) {
 }
 
 function attachGridEventListeners(gridEl) {
+  // 離れた月の読込前に、カード・ドロップ・消炎・透析の操作を止める
+  if (!gridEl.dataset.monthLoadGuardBound) {
+    gridEl.dataset.monthLoadGuardBound = '1';
+    ['click', 'drop'].forEach((type) => {
+      gridEl.addEventListener(type, (e) => {
+        if (!e.target.closest?.('.cell-slot')) return;
+        if (blockIfScheduleMonthLoading(scheduleState.dateStr, renderScheduleView)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+    });
+  }
   attachTherapistHeaderAccordion(gridEl);
 
   gridEl.querySelectorAll('.empty-slot-btn').forEach((btn) => {
@@ -597,7 +606,6 @@ function attachGridEventListeners(gridEl) {
           return;
         }
         if (fromTherapist === targetTId && fromSlot === targetSId) return;
-        if (deferUntilScheduleMonthLoaded(fromDate, renderScheduleView)) return;
 
         const sched = getDailySchedule(scheduleState.dateStr);
         const sourceItem = sched[fromTherapist]?.[fromSlot];

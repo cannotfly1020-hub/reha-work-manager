@@ -16,7 +16,7 @@ import {
   evaluateRecommendedPlan, getSuggestedPlacementUnits, formatMonth13Window, describeMonth13Window
 } from '../../core/deadlineCalc.js';
 import {
-  deferUntilScheduleMonthLoaded, guardMonth13Placement, notifyMonth13Warning,
+  blockIfScheduleMonthLoading, guardMonth13Placement, notifyMonth13Warning,
   resolveMonth13OnDate, isSamePatientId
 } from '../schedule/month13Guard.js';
 import {
@@ -49,8 +49,9 @@ export function setupSlotModalListeners(onUpdate) {
 
   btnDelete?.addEventListener('click', () => {
     if (!activeModalSlot) return;
-    const currentDateStr = getCurrentDateContext();
-    const cleared = clearScheduleSlot(activeModalSlot.dateStr || currentDateStr, activeModalSlot.therapistId, activeModalSlot.slotId);
+    const currentDateStr = activeModalSlot.dateStr || getCurrentDateContext();
+    if (blockIfScheduleMonthLoading(currentDateStr, onScheduleUpdatedCallback)) return;
+    const cleared = clearScheduleSlot(currentDateStr, activeModalSlot.therapistId, activeModalSlot.slotId);
     modal?.classList.remove('active');
     if (!cleared) {
       if (typeof onScheduleUpdatedCallback === 'function') onScheduleUpdatedCallback();
@@ -374,14 +375,13 @@ function setSlotEditMode(mode) {
 
 function handleSlotFormSubmit() {
   if (!activeModalSlot) return;
-  if (!document.getElementById('modalSlotEdit')?.classList.contains('active')) return;
+  const currentDateStr = getCurrentDateContext();
+  if (blockIfScheduleMonthLoading(currentDateStr, onScheduleUpdatedCallback)) return;
   if (document.getElementById('btnSlotTypeTask')?.classList.contains('active')) {
     handleTaskSlotSubmit();
     return;
   }
 
-  const currentDateStr = getCurrentDateContext();
-  if (deferUntilScheduleMonthLoaded(currentDateStr, handleSlotFormSubmit)) return;
   const modal = document.getElementById('modalSlotEdit');
   const planSelect = document.getElementById('slotBillingPlanSelect');
   const patientId = document.getElementById('slotPatientId')?.value || '';
@@ -443,7 +443,23 @@ function handleSlotFormSubmit() {
   }
 
   if (!patient) {
-    showToast('患者マスタに登録がないため保存できません', 'error');
+    // 未登録患者の既存枠は、患者・単位・位置を変えないメモ修正だけ許可する
+    const orig = activeModalSlot.currentItem;
+    const noteOnly = sameDayEdit && !isRelocated && !isNonPatientBlock(orig)
+      && isSamePatientId(orig.patientId, patientId) && safeParseInt(orig.units, 1) === units;
+    if (!noteOnly) {
+      showToast('患者マスタに登録がないため保存できません（既存枠のメモ修正のみ可能です）', 'error');
+      return;
+    }
+    const noteSaved = setScheduleSlot(currentDateStr, origTherapist, origSlot, {
+      ...orig, itemType: 'PATIENT', note
+    });
+    if (noteSaved) {
+      modal?.classList.remove('active');
+      showToast('メモを保存しました', 'success');
+      if (typeof window.triggerDailyBackup === 'function') window.triggerDailyBackup();
+    }
+    if (typeof onScheduleUpdatedCallback === 'function') onScheduleUpdatedCallback();
     return;
   }
   const monthCheck = evaluateModalMonth13(patient, patientId, currentDateStr, units);

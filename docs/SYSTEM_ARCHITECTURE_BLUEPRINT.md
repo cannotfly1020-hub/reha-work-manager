@@ -646,7 +646,7 @@ flowchart TD
 - 上限: `REHA_RULES.LIMITS.MONTHLY_MAINTENANCE_MAX = 13`
 - 消炎鎮痛・透析枠は含めない（個別リハのみ）。月内の未来予定も合算。
 - 境界: `limitDateStr` が期限最終日。12/4 満了なら 12/4 以前は非合算、対象期間は `windowStart=12/5`〜`windowEnd=12/31`。`limitDateStr` より後の入力だけを制限する。
-- ハードブロック: `evaluateMonth13Placement` は `projected > 13` を `EXCEEDS_13` で拒否する。例外は既存超過（`currentApplicable > 13`）を減らす操作のみ。全入力経路（`timetable.js` の配置・単位変更・移動・入れ替え、`slotModal.js` の保存、`scheduleView.js` の予約一括反映）が `js/views/schedule/month13Guard.js` 経由で当月全日分を判定する。窓外月は `loadMonthOnDemand` で読込んでから判定する。
+- ハードブロック: `evaluateMonth13Placement` は `projected > 13` を `EXCEEDS_13` で拒否する。例外は既存超過（`currentApplicable > 13`）を減らす操作と、同日内で単位数が変わらない移動・入れ替え・メモ修正。全入力経路（`timetable.js` の配置・単位変更・移動・入れ替え、`slotModal.js` の保存、`scheduleView.js` の予約一括反映）が `js/views/schedule/month13Guard.js` 経由で当月全日分を判定する。窓外月は `loadMonthOnDemand` の読込完了まで操作を止め、表示中の時間割の月は `registerProtectedScheduleMonth` でパージから保護する。
 - 警告表示: 本日の時間割（`getMonth13Badge`、維持期対象日のカードのみ）、月間単位表（`buildMaint13MeterHtml`）、収益ダッシュボード（`collectMonth13Alerts`。収益計算とは独立）。
 
 ### 5.5 透析・装具定数（`ORTHOTICS_RULES`）

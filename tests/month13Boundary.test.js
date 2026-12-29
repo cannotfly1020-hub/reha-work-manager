@@ -167,10 +167,12 @@ describe('12/4満了・12/5維持期開始の境界', () => {
     assert.equal(otherMonth.allowed, false);
   });
 
-  test('既存超過は減らす操作だけ許可', () => {
+  test('既存超過は減量と同日・同単位の操作だけ許可', () => {
     const map = { 5: 6, 6: 6, 10: 4 };
     assert.equal(place(p, 10, 3, map, { existingTargetUnits: 4 }).allowed, true);
-    assert.equal(place(p, 10, 4, map, { existingTargetUnits: 4 }).allowed, false);
+    // 同日・同単位は許可、別日への移動による維持は拒否
+    assert.equal(place(p, 10, 4, map, { existingTargetUnits: 4 }).allowed, true);
+    assert.equal(place(p, 11, 4, map, { sourceDateStr: '2026-12-10', sourceUnits: 4 }).allowed, false);
     assert.equal(place(p, 10, 5, map, { existingTargetUnits: 4 }).allowed, false);
   });
 

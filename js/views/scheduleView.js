@@ -18,7 +18,7 @@ import {
 } from '../store/scheduleStore.js';
 import { evaluateMonth13Placement } from '../core/validator.js';
 import { formatMonth13Window } from '../core/deadlineCalc.js';
-import { deferUntilScheduleMonthLoaded, monthOfDate } from './schedule/month13Guard.js';
+import { deferUntilScheduleMonthLoaded, blockIfScheduleMonthLoading, monthOfDate } from './schedule/month13Guard.js';
 import { setupSlotModalListeners } from './modals/slotModal.js';
 import { setupStaffSettingsModalListeners } from './modals/staffModal.js';
 import { setupAnalgesiaModalListeners } from './modals/analgesiaModal.js';
@@ -31,6 +31,9 @@ import { scheduleState } from './schedule/scheduleState.js';
 import { setupSchedulePaletteEvents, renderPatientPalette } from './schedule/palette.js';
 import { renderDailyKPIStrip } from './schedule/kpiStrip.js';
 import { renderTimetableGrid } from './schedule/timetable.js';
+
+/** 読込完了後の再描画を予約済みの年月キー */
+let pendingRenderMonth = '';
 
 /**
  * 表示中日付の有効予約件数をバッジへ反映し、0件と1件以上でボタンのトーンを切り替える
@@ -113,9 +116,7 @@ function handleSyncAppointmentsToSchedule() {
     return;
   }
 
-  if (deferUntilScheduleMonthLoaded(currentDateStr, () => {
-    if (scheduleState.dateStr === currentDateStr) handleSyncAppointmentsToSchedule();
-  })) return;
+  if (blockIfScheduleMonthLoading(currentDateStr, renderScheduleView)) return;
 
   const schedule = getDailySchedule(currentDateStr);
   let appliedCount = 0;
@@ -284,10 +285,16 @@ export function initScheduleView() {
 }
 
 export function renderScheduleView() {
-  const shownDate = scheduleState.dateStr;
-  deferUntilScheduleMonthLoaded(shownDate, () => {
-    if (scheduleState.dateStr === shownDate) renderScheduleView();
-  });
+  const shownMonth = String(scheduleState.dateStr || '').slice(0, 7);
+  // 同じ月の読込中に再度呼ばれても、完了後の再描画は1回だけ予約する
+  if (pendingRenderMonth !== shownMonth) {
+    const loading = deferUntilScheduleMonthLoaded(scheduleState.dateStr, (ok) => {
+      if (pendingRenderMonth !== shownMonth) return;
+      pendingRenderMonth = '';
+      if (ok && String(scheduleState.dateStr || '').slice(0, 7) === shownMonth) renderScheduleView();
+    }, true);
+    pendingRenderMonth = loading ? shownMonth : '';
+  }
   bindSyncButtonListener();
   renderDailyKPIStrip();
   updateSyncAppointmentBadge();

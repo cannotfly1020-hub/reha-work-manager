@@ -3,7 +3,8 @@
 
 import { safeParseInt } from '../core/dataNormalizer.js';
 import { aggregateFromAppSchedule } from '../store/scheduleStore.js';
-import { loadMonthOnDemand } from '../store/archiveManager.js';
+import { loadMonthOnDemand, registerProtectedScheduleMonth } from '../store/archiveManager.js';
+import { scheduleState } from './schedule/scheduleState.js';
 import { showToast } from '../ui/toast.js';
 import { printMonthlyAuditSheet } from '../print/monthlyAuditPrint.js';
 import {
@@ -142,6 +143,8 @@ function syncMonthInput() {
  * @returns {Promise<void>}
  */
 export async function renderMonthlyView() {
+  // 時間割で開いている離れた月をパージしない
+  registerProtectedScheduleMonth('schedule', () => scheduleState.dateStr);
   try {
     await loadMonthOnDemand(monthlyState.year, monthlyState.month);
   } catch (e) {

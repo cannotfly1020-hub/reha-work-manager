@@ -9,6 +9,7 @@ import {
 } from '../../store/scheduleStore.js';
 import { getLocalDateStr } from '../../core/dateUtils.js';
 import { showToast } from '../../ui/toast.js';
+import { blockIfScheduleMonthLoading } from '../schedule/month13Guard.js';
 
 let activeAnalgesiaSlotId = null;
 let onScheduleUpdatedCallback = null;
@@ -28,6 +29,7 @@ export function setupAnalgesiaModalListeners(onUpdate) {
     const currentDateStr = getCurrentDateContext();
     if (!pId || !activeAnalgesiaSlotId) return;
 
+    if (blockIfScheduleMonthLoading(currentDateStr, onScheduleUpdatedCallback)) return;
     if (!addAnalgesiaPatient(currentDateStr, activeAnalgesiaSlotId, pId)) return;
     showToast('消炎鎮痛患者を追加しました', 'success');
     renderAnalgesiaModalList();
@@ -93,6 +95,7 @@ function renderAnalgesiaModalList() {
 
   listEl.querySelectorAll('.btn-remove-analgesia').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (blockIfScheduleMonthLoading(currentDateStr, onScheduleUpdatedCallback)) return;
       if (!removeAnalgesiaPatient(currentDateStr, activeAnalgesiaSlotId, btn.dataset.patientId)) return;
       showToast('消炎鎮痛から患者を解除しました', 'warn');
       renderAnalgesiaModalList();

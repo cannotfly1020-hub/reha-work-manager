@@ -7,8 +7,13 @@ import {
 } from '../../core/deadlineCalc.js';
 import { evaluateMonth13Placement } from '../../core/validator.js';
 import { getPatientMonthDailyRehaUnitsMap } from '../../store/scheduleStore.js';
-import { isMonthScheduleResident, loadMonthOnDemand } from '../../store/archiveManager.js';
+import {
+  isMonthScheduleResident, loadMonthOnDemand, registerProtectedScheduleMonth
+} from '../../store/archiveManager.js';
 import { showToast } from '../../ui/toast.js';
+import { scheduleState } from './scheduleState.js';
+
+registerProtectedScheduleMonth('schedule', () => scheduleState.dateStr);
 
 const loadingMonths = new Map();
 
@@ -24,10 +29,11 @@ export function isSamePatientId(a, b) {
 /**
  * 起動窓外の月が未読込なら読込みを開始する。
  * @param {string} dateStr
- * @param {() => void} [afterLoad]
+ * @param {(ok: boolean) => void} [afterLoad]
+ * @param {boolean} [notifyFailure] 失敗時も afterLoad(false) を呼ぶ
  * @returns {boolean} 読込待ちで処理を中断すべきとき true
  */
-export function deferUntilScheduleMonthLoaded(dateStr, afterLoad) {
+export function deferUntilScheduleMonthLoaded(dateStr, afterLoad, notifyFailure = false) {
   const { year, month } = monthOfDate(dateStr);
   if (!year || !month || isMonthScheduleResident(year, month)) return false;
   const key = `${year}-${month}`;
@@ -35,16 +41,29 @@ export function deferUntilScheduleMonthLoaded(dateStr, afterLoad) {
   if (!pending) {
     pending = loadMonthOnDemand(year, month, { skipPurge: true })
       .finally(() => loadingMonths.delete(key));
+    pending.catch((e) => {
+      console.warn('[month13Guard] loadMonthOnDemand failed:', e);
+      showToast('対象月の時間割を読み込めませんでした。再読み込みしてください', 'error');
+    });
     loadingMonths.set(key, pending);
   }
   pending.then(
-    () => { if (typeof afterLoad === 'function') afterLoad(); },
-    (e) => {
-      console.warn('[month13Guard] loadMonthOnDemand failed:', e);
-      showToast('対象月の時間割を読み込めませんでした。再読み込みしてください', 'error');
-    }
+    () => { if (typeof afterLoad === 'function') afterLoad(true); },
+    () => { if (notifyFailure && typeof afterLoad === 'function') afterLoad(false); }
   );
   return true;
+}
+
+/**
+ * 表示月が未読込なら読込みを開始して通知し、操作を中断させる。
+ * @param {string} dateStr
+ * @param {() => void} [afterLoad]
+ * @returns {boolean} 中断すべきとき true
+ */
+export function blockIfScheduleMonthLoading(dateStr, afterLoad) {
+  const blocked = deferUntilScheduleMonthLoaded(dateStr, afterLoad);
+  if (blocked) showToast('対象月の時間割を読み込み中です。数秒待って再操作してください', 'warn');
+  return blocked;
 }
 
 /**

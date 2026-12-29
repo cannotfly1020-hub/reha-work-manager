@@ -9,6 +9,7 @@ import {
 } from '../../store/scheduleStore.js';
 import { getLocalDateStr } from '../../core/dateUtils.js';
 import { showToast } from '../../ui/toast.js';
+import { blockIfScheduleMonthLoading } from '../schedule/month13Guard.js';
 
 let activeDialysisSlotId = null;
 let onScheduleUpdatedCallback = null;
@@ -36,6 +37,7 @@ export function setupDialysisModalListeners(onUpdate) {
       return;
     }
 
+    if (blockIfScheduleMonthLoading(currentDateStr, onScheduleUpdatedCallback)) return;
     if (!addDialysisPatient(currentDateStr, activeDialysisSlotId, pId)) return;
     showToast('透析運動加算に患者を追加しました', 'success');
     renderDialysisModalList();
@@ -128,6 +130,7 @@ function renderDialysisModalList() {
 
   listEl.querySelectorAll('.btn-remove-dialysis').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (blockIfScheduleMonthLoading(currentDateStr, onScheduleUpdatedCallback)) return;
       if (!removeDialysisPatient(currentDateStr, activeDialysisSlotId, btn.dataset.patientId)) return;
       showToast('透析運動加算から患者を解除しました', 'warn');
       renderDialysisModalList();

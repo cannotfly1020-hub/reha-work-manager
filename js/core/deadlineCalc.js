@@ -779,15 +779,26 @@ export function evaluateMonth13Placement(patient, {
   const inWindow = (dateStr) => Boolean(dateStr)
     && dateStr >= win.windowStart && dateStr <= win.windowEnd
     && isMonth13LimitActiveOnDate(patient, dateStr);
-  let subtracted = Math.max(0, Number(existingTargetUnits) || 0);
+  const existing = Math.max(0, Number(existingTargetUnits) || 0);
+  let subtracted = existing;
   const source = normalizeDateString(sourceDateStr);
-  if (inWindow(source)) subtracted += Math.max(0, Number(sourceUnits) || 0);
+  const movedUnits = inWindow(source) ? Math.max(0, Number(sourceUnits) || 0) : 0;
+  subtracted += movedUnits;
   const projected = Math.max(0, currentApplicable - subtracted) + added;
+  const sameDayReplaced = existing + (source === target ? movedUnits : 0);
+  const isSameDayNoChange = added > 0 && subtracted === sameDayReplaced && sameDayReplaced === added;
   const remaining = Math.max(0, max - projected);
   const range = formatMonth13Window(info);
   const result = { currentApplicable, projected, remaining, code: '', warning: '', reason: win.reason, ...info };
 
   if (projected > max) {
+    // 既存超過でも、同じ日の中で単位数が変わらない移動・入れ替え・メモ修正は許可
+    if (currentApplicable > max && projected === currentApplicable && isSameDayNoChange) {
+      return {
+        ...result, allowed: true, warning: 'OVER_13',
+        message: `維持期 ${range}：${projected}/${max}単位（超過中です）`
+      };
+    }
     if (currentApplicable > max && projected < currentApplicable) {
       return {
         ...result, allowed: true, warning: 'OVER_13',

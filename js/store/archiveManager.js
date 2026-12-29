@@ -20,6 +20,19 @@ const ACTIVE_RADIUS_MONTHS = 3;
 /** オンデマンドで追加ロードした YYYY-MM 集合 */
 const onDemandMonths = new Set();
 
+/** 他画面が表示中のためパージしない月を返す関数（名前 → () => YYYY-MM | YYYY-MM-DD） */
+const protectedMonthProviders = new Map();
+
+/**
+ * パージ対象から外す月の取得関数を登録する（画面状態を都度参照する）
+ * @param {string} name
+ * @param {(() => string) | null} provider null で解除
+ */
+export function registerProtectedScheduleMonth(name, provider) {
+  if (typeof provider === 'function') protectedMonthProviders.set(name, provider);
+  else protectedMonthProviders.delete(name);
+}
+
 /**
  * 年月に offset ヶ月を加算
  * @param {number} year
@@ -194,6 +207,10 @@ async function purgeStaleOnDemandCaches(viewYear, viewMonth) {
   }
   // 表示中月は保持
   keep.add(`${viewYear}-${String(viewMonth).padStart(2, '0')}`);
+  protectedMonthProviders.forEach((provider) => {
+    const value = String(provider() || '');
+    if (/^\d{4}-\d{2}/.test(value)) keep.add(value.slice(0, 7));
+  });
 
   const toDrop = [];
   onDemandMonths.forEach((ym) => {
